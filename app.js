@@ -458,7 +458,7 @@ function pdfPages(d, S, p) {
 
 function goalView() {
   const p = profile || {}, opt = (xs, v) => xs.map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('');
-  return `<section class="band">${profile ? '<h1>目標と設定</h1>' : '<h1 style="font-size:28px">まず、あなたに合うカロリーを計算します</h1><p>入力した内容は、あなただけが見られます。</p>'}<div id="plan"></div></section>
+  return `<section class="band">${profile ? '<h1>目標と設定</h1>' : '<h1>まず、あなたに合うカロリーを計算します</h1><p>入力した内容は、あなただけが見られます。</p>'}<div id="plan"></div></section>
   <div class="wrap cols"><section class="sect"><h2>からだと目標</h2><form class="grid" data-form="profile" style="margin-top:12px">
     <label>性別<select id="p-sex">${opt([['m', '男性'], ['f', '女性']], p.sex || 'm')}</select></label><label>生年月日<input id="p-birth" type="date" min="1920-01-01" max="${shift(today(), -18 * 366)}" value="${p.birth || ''}" required></label>
     <label>身長（cm）<input id="p-height" inputmode="decimal" autocomplete="off" value="${p.height || ''}" required></label>
