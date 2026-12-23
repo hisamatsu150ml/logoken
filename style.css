@@ -163,6 +163,6 @@ label small{font-weight:400}
 .pdfs{display:grid;gap:8px;margin-top:16px;justify-items:start}.pdfs div{display:flex;flex-wrap:wrap;gap:8px}.pdfs .sec{background:var(--bg)}
 .pdfrow{gap:8px;padding:10px 0}.pdfrow div{flex:1}.pdfrow small{display:block}.pdfrow button{flex:none}
 /* logo */
-.logo svg{display:block;height:22px;aspect-ratio:912/112}.lg2{display:block;width:min(240px,66vw);aspect-ratio:650/176}.wait .lg2{color:var(--ink);margin:0 auto 18px}.pan{stroke:light-dark(transparent,#6bbdec);stroke-width:5}
+.logo svg{display:block;height:22px;aspect-ratio:912/112}.lg2{display:block;width:min(240px,66vw);aspect-ratio:650/184}.wait .lg2{color:var(--ink);margin:0 auto 18px}.pan{stroke:light-dark(transparent,#6bbdec);stroke-width:5}
 #nav .logo,.top1{display:none}body[data-tab=day] .top1{display:block;background:var(--yolk);color:var(--onyolk);padding:14px 16px 0}
 @media(min-width:760px){#nav .logo svg{width:auto;height:24px;fill:initial;stroke:none}#nav .logo{display:grid;align-items:center;margin-right:8px}body[data-tab=day] .top1{display:none}}
