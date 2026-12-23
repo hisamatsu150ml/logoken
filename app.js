@@ -616,7 +616,7 @@ const ALIAS = [[/おむすび|^手巻 |^直巻 |^味付/, 'おにぎり'], [/お
 function brandItems({ n: shop, k: cat, a, i }) {
   return i.map(([name, u, ...r]) => {
     const v = zero(), miss = []; [0, 1, 2, 3, 6].forEach((k, j) => { r[j] == null ? miss.push(k) : v[k] = r[j]; });
-    return { n: `${shop} ${name}`, name, shop, cat, u, q: u === 'g' ? .3 : 1, v, miss, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
+    return { n: `${shop} ${name}`, name, shop, cat, u, q: u === 'g' ? .3 : 1, v, miss, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, (shop + name).replace(/[\s・＆&'’!！（）()]/g, ''), ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
   });
 }
 function drawHits() {

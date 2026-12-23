@@ -22,7 +22,8 @@ const FOOD_ICONS = [
   [/茶(?!碗)|コーラ|ジュース|サイダー|ビール|ワイン|酒|酎|ハイボール|水$|飲み物|プロテイン|ドリンク|レモネード|ラッシー/, '#e3f6f3', '<path d="M15 12h30l-4 41H19Z" fill="#fff" stroke="#b9cbdc" stroke-width="2"/><path d="M17.500 24h25l-2.700 27H20.300Z" fill="#7cc7bb"/><path d="m33 24 5-19" stroke="#e8562a" stroke-width="3.500" stroke-linecap="round"/>']
 ];
 const PLATE = [null, '#eef2f7', '<ellipse cx="30" cy="32" rx="25" ry="23" fill="#fff" stroke="#c9d4de" stroke-width="2"/><circle cx="30" cy="31" r="14" fill="#e3eaf2"/><path d="M23 33c2-7 12-7 14 0Z" fill="#f4a259"/>'];
-// ほかの絵の言葉(サンド、ミルク、ぶどうなど)が名前に入っているお菓子
-const SWEET = /きのこの山|ガーナミルク|ダース |アルフォート|オレオ|リッツ (?!パーティ)|オールレーズン|ムーンライト|マリー ビスケット|アスパラガス ビスケット|たべっ子|グミ|ミルキー|特濃ミルク|ホームパイ|エンゼルパイ|小枝|M&M|スニッカーズ|ラムネ/;
-const foodIcon = x => { const m = x.name || x.n, n = SWEET.test(m) ? 'お菓子' : m; return FOOD_ICONS.find(f => f[0].test(n)) || FOOD_ICONS.find(f => f[0].test(x.cat || '')) || PLATE; };
+// 名前にほかの絵の言葉(サンド、チーズ、ぶどうなど)が入っていて、まちがった絵になるもの。左に当てはまれば右の言葉で絵を選ぶ。
+const FIX = [[/きのこの山|ガーナミルク|ダース |アルフォート|オレオ|リッツ (?!パーティ)|オールレーズン|ムーンライト|マリー ビスケット|アスパラガス ビスケット|たべっ子|グミ|ミルキー|特濃ミルク|ホームパイ|エンゼルパイ|小枝|M&M|スニッカーズ|ラムネ|サンデー|パルフェ|ブラウニー|クルーラー|ポン・デ|ドーナ|チュロ|エンゼル|オールドファッション|ハニーディップ|シュガーレイズド|ストロベリーリング|シナモンリング|カスタード|スイーツパイ|アップルパイ|エッグタルト|フォンダン/, 'お菓子'],
+  [/ ピザ$/, 'ピザ'], [/ワッパー|フィレオ|グラコロ|肉厚ビーフ$/, 'バーガー'], [/フレンチフライ|ハッシュブラウン/, 'ポテト'], [/ジャンバラヤ/, 'ライス'], [/ハンバーグ(?!.*(?:ドリア|カレー|グラタン$))/, 'ハンバーグ']];
+const foodIcon = x => { const m = x.name || x.n, n = FIX.find(f => f[0].test(m))?.[1] || m.replace(/（[^）]*みそ汁付き[^）]*）/, ''); return FOOD_ICONS.find(f => f[0].test(n)) || FOOD_ICONS.find(f => f[0].test(x.cat || '')) || PLATE; };
 const iconSvg = f => `<svg class="fi" viewBox="0 0 60 60" aria-hidden="true">${f[2]}</svg>`;
