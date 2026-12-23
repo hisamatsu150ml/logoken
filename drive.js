@@ -1,8 +1,8 @@
-// Googleログインと、Googleドライブへの保存。記録はドライブの「ロゴケン」フォルダのファイル1つにまとめる。
+// Googleログインと、Googleドライブへの保存。記録は圧縮したファイル1つにまとめ、このアプリ専用の見えない場所(appDataFolder)に置く。
 // まずこの端末の中(IndexedDB)に書き、そのあとドライブへ送る。圏外やログイン切れでも記録でき、つながったときに送る。
 const Drive = (() => {
-  const SCOPE = 'https://www.googleapis.com/auth/drive.file', API = 'https://www.googleapis.com/drive/v3/files', UP = 'https://www.googleapis.com/upload/drive/v3/files';
-  const TOKEN = 'meal-log-google', FOLDER = 'ロゴケン', FILE = '記録データ（消さないでください）.json.gz';
+  const SCOPE = 'https://www.googleapis.com/auth/drive.appdata', API = 'https://www.googleapis.com/drive/v3/files', UP = 'https://www.googleapis.com/upload/drive/v3/files';
+  const TOKEN = 'meal-log-google-2', FILE = 'logoken.json.gz';
   const fail = (code, message = code) => Object.assign(new Error(message), { code });
 
   // ---- 端末の中 ----
@@ -83,7 +83,7 @@ const Drive = (() => {
   }
   const keep = () => tx('kv', 'readwrite', s => s.put(base, 'base'));
   const F = 'id,trashed,md5Checksum,size';
-  const oldest = async kind => (await call(`${API}?q=${encodeURIComponent(`appProperties has { key='mealLog' and value='${kind}' } and trashed = false`)}&orderBy=createdTime&pageSize=1&fields=files(${F})`)).files[0];
+  const oldest = async (kind, space = 'appDataFolder') => (await call(`${API}?spaces=${space}&q=${encodeURIComponent(`appProperties has { key='mealLog' and value='${kind}' } and trashed = false`)}&orderBy=createdTime&pageSize=1&fields=files(${F})`)).files[0];
   // 前に使ったファイルが残っていればそれを、なければ印(appProperties)で探す。
   async function find(kind) {
     
@@ -92,9 +92,14 @@ const Drive = (() => {
     if (f) base[kind] = f.id;
     return f || null;
   }
-  async function folder() {
-    if (await find('folder')) return base.folder;
-    return base.folder = (await call(API + '?fields=id', { method: 'POST', json: { name: FOLDER, mimeType: 'application/vnd.google-apps.folder', appProperties: { mealLog: 'folder' } } })).id;
+  // 前の版は「ロゴケン」フォルダに保存していた。その記録を読む（読む許可がなければ、この端末にある分を使う）。
+  async function legacy() {
+    try {
+      const f = await oldest('data', 'drive');
+      if (!f?.md5Checksum || f.size === '0') return null;
+      const j = await unpack(await call(`${API}/${f.id}?alt=media`, { raw: true }));
+      return j.app === 'meal-log' ? j : null;
+    } catch (e) { if (['offline', 'login'].includes(e.code)) throw e; return null; }
   }
   const send = (id, blob) => call(`${UP}/${id}?uploadType=media&fields=id,md5Checksum`, { method: 'PATCH', body: blob });
 
@@ -109,28 +114,37 @@ const Drive = (() => {
   async function once() {
     if (!token()) { setState('login'); throw fail('login'); }
     base = await tx('kv', 'readonly', s => s.get('base')) || base; // 別のタブが先に送っていることがある
-    const ops = await readOps(); let f = await find('data'), join = false;
+    const ops = await readOps(); let start = base.all, seen = base.seen || {}, mig = !!base.mig;
+    base.dev ||= crypto.randomUUID();
+    const mine = s => (base.sent || []).filter(o => o.n > (s[base.dev] || 0)), moving = !base.hid;
+    if (moving) { // フォルダから見えない場所への引っ越し。mig は、前の記録を移し終えた印。
+      base = { ...base, data: null, md5: null };
+      const o = await legacy();
+      if (o) { seen = o.seen || {}; start = apply(o.all, mine(seen)); }
+      mig = !!(o || base.at);
+    }
+    let f = await find('data'), join = false;
     // 2台で同時に使い始めると記録ファイルが2つできることがある。古いほうに合わせて1つにまとめる。
     if (f && !checked) { const one = await oldest('data'); if (one && one.id !== f.id) { join = true; f = one; base.data = one.id; } }
     const full = f?.md5Checksum && f.size !== '0'; // 作った直後で中身がまだないファイルは読まない
-    let all = base.all, md5 = base.md5, seen = base.seen || {}, lost = [];
-    base.dev ||= crypto.randomUUID();
-    if (full && (join || f.md5Checksum !== base.md5)) {
+    let all = start, md5 = base.md5, lost = [];
+    if (full && (moving || join || f.md5Checksum !== base.md5)) {
       const j = await unpack(await call(`${API}/${f.id}?alt=media`, { raw: true }));
       if (j.app !== 'meal-log') throw fail('broken');
       // もう1台がほぼ同時に書いて、この端末から送った分が消えていたら、送り直す。
-      seen = j.seen || {}; lost = join ? [] : (base.sent || []).filter(o => o.n > (seen[base.dev] || 0));
-      all = join ? Store.merge(base.all, j.all) : j.all; md5 = f.md5Checksum;
+      if (moving && mig && !j.mig) join = true; // 前の記録がまだ入っていないファイルなので、合わせる
+      seen = join ? { ...seen, ...j.seen } : j.seen || {}; lost = join ? [] : mine(seen);
+      all = join ? Store.merge(start, j.all) : j.all; md5 = f.md5Checksum; mig ||= !!j.mig;
     }
     let sent = base.sent || [];
     if (ops.length || lost.length || join || !full) {
       all = apply(all, [...lost, ...ops]);
       let n = base.n || 0; sent = [...sent, ...ops.map(({ k, ...o }) => ({ ...o, n: ++n }))].slice(-300);
       seen = { ...seen, [base.dev]: n };
-      const id = f?.id || (base.data = (await call(API + '?fields=id', { method: 'POST', json: { name: FILE, mimeType: 'application/gzip', parents: [await folder()], appProperties: { mealLog: 'data' } } })).id);
-      md5 = (await send(id, await pack({ app: 'meal-log', v: 2, all, seen }))).md5Checksum;
+      const id = f?.id || (base.data = (await call(API + '?fields=id', { method: 'POST', json: { name: FILE, mimeType: 'application/gzip', parents: ['appDataFolder'], appProperties: { mealLog: 'data' } } })).id);
+      md5 = (await send(id, await pack({ app: 'meal-log', v: 2, all, seen, mig }))).md5Checksum;
     }
-    base = { ...base, all, md5, seen, sent, n: Math.max(base.n || 0, seen[base.dev] || 0), at: Date.now() };
+    base = { ...base, hid: 1, mig, all, md5, seen, sent, n: Math.max(base.n || 0, seen[base.dev] || 0), at: Date.now() };
     await tx(['kv', 'ops'], 'readwrite', (kv, o) => { kv.put(base, 'base'); ops.forEach(x => o.delete(x.k)); });
     checked = true;
     const next = apply(all, await readOps());
@@ -155,11 +169,6 @@ const Drive = (() => {
       patch: (c, id, data) => write({ c, id, data }),
       remove: (c, id) => write({ c, id, del: 1 }),
       all: async c => rows(c),
-      async savePdf(name, blob) {
-        if (!token()) await login();
-        const { id } = await call(API + '?fields=id', { method: 'POST', json: { name, mimeType: 'application/pdf', parents: [await folder()] } });
-        await send(id, blob);
-      },
       async logout(force) {
         if (!force && (await readOps()).length) throw fail('unsent');
         localStorage.removeItem(TOKEN); await tx(['kv', 'ops'], 'readwrite', (a, b) => { a.clear(); b.clear(); });

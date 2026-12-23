@@ -378,7 +378,7 @@ const loadPast = () => pastJob ||= (async () => {
   if (from < oldest) for (const r of await store.all('days', shift(from, -1))) if (r.id < oldest) days.set(r.id, r.data);
   if (from < loadedFrom) loadedFrom = from;
 })().catch(e => { pastJob = null; throw e; });
-const saveBtns = (p, label) => `<button type="button" class="${label ? 'pri' : 'sec'}" data-do="pdf" data-id="${p.id}" aria-label="${p.name}を保存">${label || '保存'}</button>${store.savePdf ? `<button type="button" class="sec" data-do="pdf" data-id="${p.id}" data-to="drive" aria-label="${p.name}をドライブに保存">ドライブ</button>` : ''}`;
+const saveBtns = (p, label) => `<button type="button" class="${label ? 'pri' : 'sec'}" data-do="pdf" data-id="${p.id}" aria-label="${p.name}を保存">${label || '保存'}</button>`;
 function pdfButtons() {
   const last = period(monthOf(today(), -1)), y = today().slice(5, 7) === '12' ? period(today().slice(0, 4)) : null;
   return `<div class="pdfs">${y ? `<div>${saveBtns(y, `${y.name}をPDFで保存`)}</div>` : ''}${hasLog(last.from, last.to) ? `<div>${saveBtns(last, `${+last.id.slice(5)}月のまとめをPDFで保存`)}</div>` : ''}<div><button type="button" class="sec" data-do="pdflist">これまでのまとめ（18か月分）</button></div></div>`;
@@ -394,7 +394,7 @@ async function openPdfList() {
     return `<li class="pdfrow"><div><b>${p.name}</b><small>食事の記録 ${n}日${p.year && p.to === today() ? '（今日まで）' : ''}</small></div>${saveBtns(p)}</li>`;
   }).join('') || '<li class="empty">まだ終わった月の記録がありません。月が変わると、ここに出ます。</li>';
 }
-async function savePdf(id, where) {
+async function savePdf(id) {
   const p = period(id); let made;
   try {
     await loadPast();
@@ -402,7 +402,6 @@ async function savePdf(id, where) {
     S.prev = b.n >= 3 && b.from >= loadedFrom ? b.radar.map(a => a.v) : null; S.prevName = p.year ? '前の年' : '前の月';
     made = { ...await Pdf.make(p.name, d => pdfPages(d, S, p)), name: `${p.name}.pdf` };
   } catch (e) { console.error(e); return toast('PDFを作れませんでした。通信を確認して、もう一度お試しください'); }
-  if (where === 'drive') { try { await store.savePdf(made.name, made.blob); toast('Googleドライブの「ロゴケン」に保存しました'); } catch (e) { loginError(e); } return; }
   if (window.claude?.use) {
     const dl = await claude.use('downloads');
     if (!dl?.save) return toast('この画面では保存できません。ブラウザで開いてお試しください');
@@ -468,7 +467,7 @@ function goalView() {
     <label class="full" id="p-prow" style="display:flex;align-items:center;gap:10px;font-weight:500"><input id="p-period" type="checkbox" style="width:24px;min-height:24px;margin:0" ${p.period ? 'checked' : ''}>月経がある（鉄の目安に使います）</label>
     <p id="p-err" class="err full" role="alert"></p><button class="pri full">${profile ? '変更を保存' : 'この目標で始める'}</button></form></section>
   <section class="sect"><h2>${profile ? 'データと計算' : '計算のしかた'}</h2>
-    ${store.place === 'drive' ? `<details open><summary>Googleドライブ</summary><p id="g-state">${esc(driveState())}</p><p class="sub">「ロゴケン」フォルダに保存しています。1時間ほどたつと、「Googleとつなぎ直す」のボタンが出ることがあります。</p><div class="row" style="margin:8px 0"><button type="button" class="sec" data-do="gsync">いま同期する</button><button type="button" class="sec" data-do="glogout">この端末からログアウト</button></div><p><a href="privacy.html">プライバシーポリシー</a></p></details>` : ''}
+    ${store.place === 'drive' ? `<details open><summary>Googleドライブ</summary><p id="g-state">${esc(driveState())}</p><p class="sub">あなたのGoogleドライブの中の、このアプリ専用の見えない場所に、小さく圧縮して保存しています。1時間ほどたつと、「Googleとつなぎ直す」のボタンが出ることがあります。</p><div class="row" style="margin:8px 0"><button type="button" class="sec" data-do="gsync">いま同期する</button><button type="button" class="sec" data-do="glogout">この端末からログアウト</button></div><p><a href="privacy.html">プライバシーポリシー</a></p></details>` : ''}
     ${profile ? `<details><summary>バックアップと復元</summary><p class="sub">全記録を文字データにします。コピーしてメモなどに保管できます。</p><div class="row" style="margin:8px 0"><button type="button" class="sec" data-do="export">全記録を取り出す</button><button type="button" class="sec" data-do="copyall">コピー</button><button type="button" class="sec" data-do="import">貼り付けた記録を戻す</button></div><textarea id="dump" rows="5" aria-label="バックアップの文字データ"></textarea></details>` : ''}
     <details ${profile ? '' : 'open'}><summary>目標カロリー</summary><p>基礎代謝（国立健康・栄養研究所の式）に活動量を掛けて、1日に使うエネルギーを出します。減量中は体脂肪1kgを約7,200kcalとして差し引き、基礎代謝は下回らないようにします（「推奨カロリーを下げるモード」を使うときは下回ることがあります）。体重を記録すると自動で計算し直します。</p></details>
     <details><summary>栄養素の判定と点数</summary><p>「日本人の食事摂取基準（2025年版）」の18歳以上の値を使います。エネルギーは目標の±10%を適正とします。点数はこのアプリ独自の計算で、妊娠・授乳中や治療中の方の基準には対応していません。</p></details>
@@ -748,7 +747,7 @@ const doing = {
   gsync: b => once(b, async () => { try { store.info().state === 'login' ? await store.login() : await store.sync(true); toast('同期しました'); } catch (e) { loginError(e); } showSync(); }),
   glogout: b => once(b, async () => { try { await store.logout(); location.reload(); } catch (e) { loginError(e); } }),
   pdflist: () => openPdfList(),
-  pdf: b => once(b, () => savePdf(b.dataset.id, b.dataset.to)),
+  pdf: b => once(b, () => savePdf(b.dataset.id)),
   body: () => { body = body === 'w' ? 'f' : 'w'; render(); },
   span: b => { span = +b.dataset.i; render(); },
   pickw: b => { go(b.dataset.id); $('#w-kg').focus(); },
@@ -887,7 +886,7 @@ const loginError = e => { console.error(e); toast(e.code === 'other' ? `この�
 const googleLogin = async () => { try { await store.login(); return true; } catch (e) { loginError(e); return false; } };
 function loginView() {
   document.body.dataset.tab = 'sets'; $('#nav').hidden = true;
-  view.innerHTML = `<section class="band" style="min-height:70vh;display:grid;align-content:center;gap:16px"><h1><svg class="lg2" role="img" aria-label="ロゴケン"><use href="#lg2"/></svg></h1><p>Googleでログインすると、スマホでもパソコンでも同じ記録を使えます。</p><p class="sub" style="color:inherit">記録は、あなたのGoogleドライブの「ロゴケン」フォルダに保存します。このアプリが作ったファイル以外は見られません。</p><div><button type="button" class="pri" id="glogin">Googleでログイン</button></div><p class="sub"><a href="privacy.html" style="color:inherit">プライバシーポリシー</a></p></section>`;
+  view.innerHTML = `<section class="band" style="min-height:70vh;display:grid;align-content:center;gap:16px"><h1><svg class="lg2" role="img" aria-label="ロゴケン"><use href="#lg2"/></svg></h1><p>Googleでログインすると、スマホでもパソコンでも同じ記録を使えます。</p><p class="sub" style="color:inherit">記録は、あなたのGoogleドライブの中の、このアプリ専用の場所に保存します。ドライブのほかのファイルは見られません。</p><div><button type="button" class="pri" id="glogin">Googleでログイン</button></div><p class="sub"><a href="privacy.html" style="color:inherit">プライバシーポリシー</a></p></section>`;
   return new Promise(ok => { $('#glogin').onclick = e => once(e.currentTarget, async () => { if (await googleLogin()) ok(); }); });
 }
 const syncText = () => { const i = store.info(); return i.state === 'login' ? 'Googleとつなぎ直す' : i.state === 'wait' ? '未送信の記録があるか、通信できません。あとで自動で送ります' : ''; };
