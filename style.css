@@ -166,3 +166,4 @@ label small{font-weight:400}
 .logo svg{display:block;height:22px;aspect-ratio:912/112}.lg2{display:block;width:min(240px,66vw);aspect-ratio:650/184}.wait .lg2{color:var(--ink);margin:0 auto 18px}.pan{stroke:light-dark(transparent,#6bbdec);stroke-width:5}
 #nav .logo,.top1{display:none}body[data-tab=day] .top1{display:block;background:var(--yolk);color:var(--onyolk);padding:14px 16px 0}
 @media(min-width:760px){#nav .logo svg{width:auto;height:24px;fill:initial;stroke:none}#nav .logo{display:grid;align-items:center;margin-right:8px}body[data-tab=day] .top1{display:none}}
+.ask{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}.ask button{min-height:76px;border:0;border-radius:22px;font-weight:800;font-size:20px;color:#1f2b46}.ask .m0{background:#ffd45c}.ask .m1{background:#8fd0f5}.ask .m2{background:#a3a1ec}.ask .m3{background:#ffa9bd}

@@ -29,7 +29,7 @@ const days = new Map(), weights = {}, mine = new Map(), watched = new Set();
 let date = today(), draft = {}, oldest = shift(today(), -120), range = 90, body = 'w', span = 7, pending = false;
 let recipe = null, readRecipe; // recipe: 入力中のレシピ
 const checks = new Map(); let check = null; // checks: 健診の結果(受けた日ごと)。check: 入力中 { id: 編集する日 | null }
-let build = null, setMeal = null; // build: 作成・編集中のマイセット
+let build = null; // build: 作成・編集中のマイセット
 let sheet = { tab: 'find', meal: 0, cat: '', q: '', max: 40, scope: '', shop: '' };
 
 // ---------- 計算 ----------
@@ -220,17 +220,15 @@ function drawSwap() { const q = $('#sw-q').value; $('#sw-list').innerHTML = (q.t
 function setsView() {
   if (recipe) return recipeView();
   if (build) return buildView();
-  const sets = myList(), often = history(setMeal ?? guessMeal()).filter(x => !x.k?.startsWith('c:')).slice(0, 12), m = setMeal ?? guessMeal();
-  return `<section class="band"><h1>マイセット</h1><p style="font-weight:500">「追加」を押すと、${date === today() ? '今日' : jp(date)}の${MEALS[m]}に記録します。</p>
-    <div class="chips" role="group" aria-label="どの食事に追加するか">${MEALS.map((t, i) => `<button type="button" data-do="setmeal" data-i="${i}" aria-pressed="${m === i}">${t}</button>`).join('')}</div></section>
+  const sets = myList(), often = history(-1).filter(x => !x.k?.startsWith('c:')).slice(0, 12);
+  return `<section class="band"><h1>マイセット</h1><p style="font-weight:500">「追加」を押して食事を選ぶと、${date === today() ? '今日' : jp(date)}の記録に入ります。</p></section>
   <div class="wrap cols"><section class="sect"><div class="row"><h2>登録したセット</h2></div><div class="row two"><button type="button" class="pri" data-do="newset">セットを作る</button><button type="button" class="pri" data-do="newrecipe">レシピから作る</button></div>
     <ul class="items">${sets.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${x.items ? esc(x.items.map(a => a.n).join('、')) : esc(x.u) + (x.recipe ? '・自分のレシピ' : '')}</small><span class="num">${f0(x.v[0])}<small> kcal</small></span>
       <button type="button" class="link" data-do="${x.recipe ? 'editrecipe' : x.items ? 'editset' : 'myedit'}" data-id="${x.id}">編集</button><button type="button" class="link" data-do="mydel" data-id="${x.id}">削除</button></div>
-      <button type="button" class="pri" data-do="addset" data-id="${x.id}" aria-label="${esc(x.n)}を${MEALS[m]}に追加">追加</button></li>`).join('') || '<li class="empty">よく食べる組み合わせは「セットを作る」から登録できます。検索にない自分の料理は「レシピから作る」で計算できます。食事のページの「セットに登録」なら、食べた記録からそのまま作れます。</li>'}</ul></section>
-  <section class="sect"><h2>よく食べるもの</h2><p class="sub">${MEALS[m]}の記録が多い順です。前回と同じ量で追加します。</p>
-    <ul class="items">${often.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${amount(x)}</small><span class="num">${f0(x.v[0] * x.q)}<small> kcal</small></span></div><button type="button" class="sec" data-do="again" data-id="${esc(x.k || x.n)}" aria-label="${esc(x.n)}を${MEALS[m]}に追加">追加</button></li>`).join('') || '<li class="empty">食事を記録すると、ここに自動で並びます。</li>'}</ul></section></div>`;
+      <button type="button" class="pri" data-do="addset" data-id="${x.id}" aria-label="${esc(x.n)}を追加">追加</button></li>`).join('') || '<li class="empty">よく食べる組み合わせは「セットを作る」から登録できます。検索にない自分の料理は「レシピから作る」で計算できます。食事のページの「セットに登録」なら、食べた記録からそのまま作れます。</li>'}</ul></section>
+  <section class="sect"><h2>よく食べるもの</h2><p class="sub">記録が多い順です。前回と同じ量で追加します。</p>
+    <ul class="items">${often.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${amount(x)}</small><span class="num">${f0(x.v[0] * x.q)}<small> kcal</small></span></div><button type="button" class="sec" data-do="again" data-id="${esc(x.k || x.n)}" aria-label="${esc(x.n)}を追加">追加</button></li>`).join('') || '<li class="empty">食事を記録すると、ここに自動で並びます。</li>'}</ul></section></div>`;
 }
-const guessMeal = () => { const h = new Date().getHours(); return h < 4 ? 3 : h < 10 ? 0 : h < 15 ? 1 : h < 17 ? 3 : 2; };
 function buildView() {
   const v = total(build.items);
   return `<section class="band"><h1>${build.id ? 'セットを編集' : '新しいセット'}</h1><p class="big num" style="font-size:clamp(48px,13vw,76px);line-height:1.05">${f0(v[0])}<i>kcal</i></p>
@@ -677,6 +675,15 @@ function showAmount() {
   $('#pv').innerHTML = `<strong>${f0(v[0])} kcal</strong>` + [1, 2, 3, 6].map(i => `<span>${NUT[i][0]} ${miss.includes(i) ? '不明' : fx(v[i], 1) + 'g'}</span>`).join('');
 }
 
+// マイセットの「追加」。どの食事に入れるかを選ぶ。
+let asked = null;
+function askMeal(x, list) {
+  asked = { x, list, day: date };
+  small.innerHTML = `<div class="row"><h2>${esc(x.n)}</h2><button type="button" class="close" data-do="close">閉じる</button></div><p class="sub">${date === today() ? '今日' : jp(date)}のどの食事に追加しますか？（${f0(total(list)[0])}kcal）</p>
+    <div class="ask">${MEALS.map((m, i) => `<button type="button" class="m${i}" data-do="addto" data-i="${i}">${m}</button>`).join('')}</div>`;
+  small.showModal();
+}
+
 // ---------- 操作 ----------
 const doing = {
   open: b => openAdd(+b.dataset.i),
@@ -718,16 +725,16 @@ const doing = {
   },
   myedit: b => { small.innerHTML = '<h2>登録した食品を編集</h2>' + handForm({ id: b.dataset.id, ...mine.get(b.dataset.id) }); small.showModal(); },
   mydel: b => { const id = b.dataset.id, x = mine.get(id); save(() => store.remove('foods', id), `${x.n}を削除しました`, () => save(() => store.patch('foods', id, x))); },
-  setmeal: b => { setMeal = +b.dataset.i; render(); },
-  addset: b => { const id = b.dataset.id, x = myList().find(a => a.id === id), m = setMeal ?? guessMeal(); return once(b, () => addItems(spread(x), m, date, `${x.n}を${MEALS[m]}に追加しました`)); },
-  again: b => { const m = setMeal ?? guessMeal(), x = history(m).find(a => (a.k || a.n) === b.dataset.id); return once(b, () => addItems([x], m, date, `${x.n}を${MEALS[m]}に追加しました`)); },
+  addset: b => { const x = myList().find(a => a.id === b.dataset.id); askMeal(x, spread(x)); },
+  again: b => { const x = history(-1).find(a => (a.k || a.n) === b.dataset.id); askMeal(x, [x]); },
+  addto: b => { const { x, list, day } = asked, m = +b.dataset.i; return once(b, async () => { if (await addItems(list, m, day, `${x.n}を${MEALS[m]}に追加しました`)) small.close(); }); },
   newset: () => { build = { id: null, n: '', items: [] }; delete draft['b-n']; render(); scrollTo(0, 0); },
   editset: b => { const x = mine.get(b.dataset.id); build = { id: b.dataset.id, n: x.n, items: x.items.map(a => ({ ...a })) }; delete draft['b-n']; render(); scrollTo(0, 0); },
   buildadd: () => openAdd(0, true),
   buildedit: b => { sheet.forSet = true; openAmount({ ...build.items[+b.dataset.i], inSet: true }, +b.dataset.i); },
   builddel: b => { build.items.splice(+b.dataset.i, 1); render(); },
   newrecipe: () => { if (build) build.n = draft['b-n'] ?? build.n; recipe = newRecipe(); render(); scrollTo(0, 0); },
-  torecipe: () => { if (build) build.n = draft['b-n'] ?? build.n; else setMeal = sheet.meal; recipe = newRecipe(sheet.q.trim()); dlg.close(); if (location.hash === '#sets') render(); else location.hash = 'sets'; scrollTo(0, 0); },
+  torecipe: () => { if (build) build.n = draft['b-n'] ?? build.n; recipe = newRecipe(sheet.q.trim()); dlg.close(); if (location.hash === '#sets') render(); else location.hash = 'sets'; scrollTo(0, 0); },
   editrecipe: b => { const x = mine.get(b.dataset.id); recipe = { ...newRecipe(x.n), ...JSON.parse(x.recipe), id: b.dataset.id, n: x.n }; render(); scrollTo(0, 0); },
   recipecancel: () => { recipe = null; render(); scrollTo(0, 0); },
   swap: b => {
