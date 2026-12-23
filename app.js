@@ -1,0 +1,916 @@
+{
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const at = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const shift = (s, n) => { const d = at(s); d.setDate(d.getDate() + n); return iso(d); };
+const today = () => iso(new Date());
+const jp = s => { const d = at(s); return `${d.getMonth() + 1}月${d.getDate()}日(${'日月火水木金土'[d.getDay()]})`; };
+const f0 = n => Math.round(n).toLocaleString('ja-JP');
+const fx = (n, d) => Number(n).toLocaleString('ja-JP', { minimumFractionDigits: d, maximumFractionDigits: d });
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const numIn = v => { const t = String(v ?? '').normalize('NFKC').replace(/[,\s]/g, ''), n = Number(t); return t && Number.isFinite(n) ? n : null; };
+
+const MEALS = ['朝食', '昼食', '夕食', '間食'], SHARE = [.25, .35, .35, .15], FILL = ['#ffc94d', '#6bbdec', '#8d8be0', '#ff9db4'];
+const PICS = [ // 朝日、昼の空、月、クッキー（176×140）
+  '<path d="M106 40V24M64 58 52 46M148 58l12-12" stroke="#ff9d3c" stroke-width="9" stroke-linecap="round"/><circle cx="106" cy="104" r="52" fill="#ff9d3c"/><path d="M-10 122c56-24 120-20 196 4v30H-10Z" fill="#f2b233"/>',
+  '<circle cx="134" cy="38" r="28" fill="#fff3b0"/><path d="M44 150a28 28 0 0 1 10-54 38 38 0 0 1 70-8 32 32 0 0 1 60 14v48Z" fill="#fff"/>',
+  '<path d="M112 18a52 52 0 1 1-54 74 56 56 0 0 0 54-74Z" fill="#fff0a8"/><g fill="#fff"><circle cx="34" cy="40" r="5"/><circle cx="154" cy="12" r="5"/><circle cx="70" cy="12" r="3"/></g><path d="M-10 134c60-12 130-10 196 0v20H-10Z" fill="#6967c4"/>',
+  '<circle cx="118" cy="86" r="58" fill="#d99a5b"/><circle cx="112" cy="80" r="51" fill="#e9b377"/><g fill="#6b3f26"><circle cx="96" cy="58" r="8"/><circle cx="132" cy="56" r="8"/><circle cx="106" cy="92" r="8"/><circle cx="142" cy="90" r="8"/><circle cx="78" cy="86" r="6"/></g>'
+];
+const SPORTS = [['歩く（ふつう）', 3], ['歩く（速歩き）', 4.3], ['ジョギング', 7], ['ランニング（時速8km）', 8.3], ['自転車（ふつう）', 6.8], ['筋トレ', 3.5], ['水泳（ゆっくりクロール）', 5.8], ['ヨガ', 2.5], ['ストレッチ', 2.3], ['ラジオ体操', 4], ['掃除', 3.3]];
+const PALS = [[1.5, '低い（座っている時間がほとんど）'], [1.75, 'ふつう（通勤・家事・軽い運動あり）'], [2, '高い（立ち仕事や運動の習慣あり）']];
+const CUTS = [[0, '使わない'], ...[100, 200, 300, 400, 500, 600, 700, 800].map(k => [k, `−${k}kcal`])];
+const PACES = [[0, '今の体重を保つ'], [.5, '月0.5kg（ゆっくり）'], [1, '月1kg（標準）'], [1.5, '月1.5kg'], [2, '月2kg（きつめ）']];
+
+let store, foods = [], menus = [], brands = [], profile = null, ready = { me: false, days: false };
+const days = new Map(), weights = {}, mine = new Map(), watched = new Set();
+let date = today(), draft = {}, oldest = shift(today(), -120), range = 90, body = 'w', span = 7, pending = false;
+let recipe = null, readRecipe; // recipe: 入力中のレシピ
+const checks = new Map(); let check = null; // checks: 健診の結果(受けた日ごと)。check: 入力中 { id: 編集する日 | null }
+let build = null, setMeal = null; // build: 作成・編集中のマイセット
+let sheet = { tab: 'find', meal: 0, cat: '', q: '', max: 40, scope: '', shop: '' };
+
+// ---------- 計算 ----------
+const itemsOf = d => Object.entries(days.get(d)?.items || {}).filter(e => e[1]?.v).map(([id, x]) => ({ id, ...x })).sort((a, b) => a.t - b.t);
+const sportsOf = d => Object.entries(days.get(d)?.ex || {}).filter(e => e[1]?.k != null).map(([id, x]) => ({ id, ...x })).sort((a, b) => a.t - b.t);
+const total = xs => xs.reduce((s, x) => addv(s, x.v, x.q), zero());
+function weightList() {
+  return Object.values(weights).flatMap(y => Object.entries(y || {})).filter(e => e[1]?.w).map(([d, x]) => ({ d, ...x })).sort((a, b) => a.d < b.d ? -1 : 1);
+}
+function weightOn(d) {
+  let w = null;
+  for (const x of weightList()) { if (x.d > d) break; w = x.w; }
+  return w ?? weightList()[0]?.w ?? profile.start;
+}
+function plan(d = today()) { return energy(profile, weightOn(d), d); }
+function dayInfo(d) {
+  const items = itemsOf(d), ex = sportsOf(d), v = total(items), e = plan(d);
+  const base = (d !== today() && days.get(d)?.tg) || e.kcal, burned = ex.reduce((s, x) => s + x.k, 0), kcal = base + burned;
+  const rs = ranges(profile, e.age, kcal);
+  return { d, e, items, ex, v, base, burned, kcal, rs, score: items.length ? score(v, rs) : null };
+}
+
+// ---------- 保存 ----------
+let toastTimer; const toastBox = $('#toast');
+const toastHost = () => small.open ? small : dlg.open ? dlg : document.body; // いちばん手前の画面に出す
+function toast(msg, undo) {
+  const t = toastBox;
+  toastHost().append(t);
+  t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">元に戻す</button>' : ''}`;
+  t.hidden = false;
+  if (undo) $('button', t).onclick = () => { t.hidden = true; undo(); };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, undo ? 7000 : 3500);
+}
+async function save(job, msg, undo) {
+  try { await job(); if (msg) toast(msg, undo); return true; }
+  catch (e) { console.error(e); toast(e?.code === 'quota_exceeded' ? '保存容量がいっぱいです' : '保存できませんでした。通信を確認してもう一度お試しください'); return false; }
+}
+const patchDay = (d, data) => store.patch('days', d, { d, ...(days.get(d)?.tg && d !== today() ? {} : { tg: plan(d).kcal }), ...data });
+const saveWeight = (d, x) => store.patch('weights', d.slice(0, 4), { days: { [d]: x } });
+function addItems(list, meal, d, msg) {
+  const ids = {}, t = Date.now();
+  list.forEach((x, i) => { ids[uid() + i] = { m: meal, n: x.n, u: x.u, q: x.q, v: x.v, k: x.k || 'h:' + x.n, t: t + i, ...(x.s ? { s: x.s } : {}) }; });
+  const gone = Object.fromEntries(Object.keys(ids).map(k => [k, null]));
+  return save(() => patchDay(d, { items: ids }), msg, () => save(() => patchDay(d, { items: gone })));
+}
+
+// ---------- 画面の描画 ----------
+const view = $('#view');
+function render() {
+  const a = document.activeElement;
+  if (view.contains(a) && a.matches('input,select,textarea')) { pending = true; return; }
+  pending = false;
+  if (!ready.me || !menus.length) return;
+  let tab = location.hash.slice(1);
+  if (!['day', 'sets', 'weight', 'health', 'report', 'goal'].includes(tab)) tab = 'day';
+  if (!profile) tab = 'goal';
+  document.querySelectorAll('#nav a').forEach(x => x.getAttribute('href') === '#' + (tab === 'health' ? 'weight' : tab) ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
+  $('#nav').hidden = !profile; document.body.dataset.tab = tab;
+  view.innerHTML = { day: dayView, sets: setsView, weight: weightView, health: healthView, report: reportView, goal: goalView }[tab]();
+  view.querySelectorAll('[id]').forEach(e => { if (e.id in draft && e.matches('input,select')) e.type === 'checkbox' ? e.checked = draft[e.id] : e.value = draft[e.id]; });
+  if (tab === 'weight') drawWeight();
+  if (tab === 'report') drawCharts();
+  if (tab === 'goal') preview();
+  if (tab === 'sets') drawRecipe();
+}
+const word = { ok: '適正', low: '不足', high: 'とりすぎ' };
+function goalText([lo, hi], i) {
+  const [, u, d] = NUT[i];
+  return lo != null && hi != null ? `${fx(lo, d)}〜${fx(hi, d)}${u}` : lo != null ? `${fx(lo, d)}${u}以上` : `${fx(hi, d)}${u}${i === 6 ? '未満' : '以下'}`;
+}
+function nutRows(v, rs) {
+  return NUT.map(([n, u, d], i) => {
+    const [lo, hi] = rs[i], j = judge(v[i], rs[i]), max = (hi ?? lo) * 1.45, p = x => Math.min(100, x / max * 100);
+    return `<div class="nut"><b>${n}</b><div class="bar ${j}"><u style="left:${p(lo ?? 0)}%;right:${100 - (hi == null ? 100 : p(hi))}%"></u><s style="width:${p(v[i])}%"></s></div><span class="st ${j}">${word[j]}</span><small>${fx(v[i], d)}${u}<span class="sub"> ／ 目安 ${goalText(rs[i], i)}</span></small></div>`;
+  }).join('');
+}
+function advice(x) {
+  const { v, rs, items, kcal } = x, out = [], left = kcal - v[0], past = x.d < today();
+  const top = i => items.map(a => [a.n, (a.v[i] || 0) * a.q]).sort((a, b) => b[1] - a[1])[0];
+  if (v[0] > rs[0][1]) { const t = top(0); out.push([`エネルギーが${f0(v[0] - kcal)}kcal多めです`, `いちばん多いのは「${t[0]}」の${f0(t[1])}kcalです。`]); }
+  for (const i of [6, 2, 4]) if (out.length < 2 && judge(v[i], rs[i]) === 'high') {
+    const t = top(i); out.push([`${NUT[i][0]}が${fx(v[i] - rs[i][1], 1)}${NUT[i][1]}多めです`, `いちばん多いのは「${t[0]}」の${fx(t[1], 1)}${NUT[i][1]}です。`]);
+  }
+  const short = [1, 5, 7, 8, 9, 10, 11, 12, 13].map(i => [i, v[i] / rs[i][0]]).filter(a => a[1] < 1).sort((a, b) => a[1] - b[1]).slice(0, 2);
+  const cap = Math.max(120, Math.min(left, 300));
+  for (const [i] of short) {
+    const picks = menus.filter(m => ['主菜（肉）', '主菜（魚）', '卵・大豆', '副菜・野菜', '果物', '乳製品', '汁物'].includes(m.cat) && m.v[0] <= cap && m.v[6] <= 1.5)
+      .sort((a, b) => b.v[i] - a.v[i]).slice(0, 3);
+    const u = NUT[i];
+    out.push([`${u[0]}があと${fx(rs[i][0] - v[i], u[2])}${u[1]}`, `${picks.map(m => `${m.n}（${fx(m.v[i], u[2])}${u[1]}）`).join('、')}${past ? 'などで補えます。' : 'を足すと近づきます。'}`]);
+  }
+  if (!out.length) out.push(['目安の範囲に収まっています', 'この調子で続けましょう。']);
+  return out.map(([a, b]) => `<li><b>${esc(a)}</b>${esc(b)}</li>`).join('');
+}
+
+function dayView() {
+  const x = dayInfo(date), now = date === today(), left = x.kcal - x.v[0], j = judge(x.v[0], x.rs[0]), n = x.items.length;
+  const head = !n ? ['今日の目標', x.kcal] : now ? (left >= 0 ? ['今日あと食べられる量', left] : ['今日の目標を超えた量', -left])
+    : [{ ok: 'この日のエネルギーは適正でした', low: 'この日は不足ぎみでした', high: 'この日は食べすぎでした' }[j], x.v[0]];
+  if (!n && !now) head[0] = 'この日の目標';
+  const w = Object.values(weights).find(y => y?.[date])?.[date];
+  const meals = MEALS.map((m, i) => {
+    const xs = x.items.filter(a => a.m === i), k = total(xs)[0];
+    return `<div class="meal"><div class="row"><h3>${m} <span class="num">${f0(k)}</span><small> kcal</small></h3>
+      ${xs.length ? `<button type="button" class="link" data-do="set" data-i="${i}">セットに登録</button>` : `<button type="button" class="link" data-do="copy" data-i="${i}">前回と同じ</button>`}
+      <button type="button" class="link" data-do="open" data-i="${i}">追加</button></div>
+      <ul class="items">${xs.map(a => `<li><button type="button" class="it" data-do="edit" data-id="${a.id}"><b>${esc(a.n)}</b><span class="num">${f0(a.v[0] * a.q)}<small> kcal</small></span><small>${amount(a)}</small></button><button type="button" class="x" data-do="del" data-id="${a.id}" aria-label="${esc(a.n)}を削除">×</button></li>`).join('')}</ul></div>`;
+  }).join('');
+  return `<section class="band">
+    <div class="date"><button type="button" data-do="move" data-i="-1" aria-label="前の日">‹</button><label class="pick">${jp(date)}<input type="date" id="jump" aria-label="日付を選ぶ" value="${date}" max="${today()}"></label><button type="button" data-do="move" data-i="1" aria-label="次の日" ${now ? 'disabled hidden' : ''}>›</button>${now ? '' : '<button type="button" class="today" data-do="today">今日へ</button>'}</div>
+    <div class="top"><div class="lead"><h1>${head[0]}</h1><div class="bigs"><p class="big num">${f0(head[1])}<i>kcal</i></p><p class="pt num" aria-label="${now ? '今日の点数' : 'この日の点数'}${n ? x.score + '点' : 'はまだありません'}">${n ? x.score : '−'}<small>点</small></p></div>
+      <div class="meter" role="img" aria-label="目標の${f0(x.v[0] / x.kcal * 100)}%">${MEALS.map((m, i) => `<b style="width:${total(x.items.filter(a => a.m === i))[0] / Math.max(x.kcal, x.v[0]) * 100}%;background:${FILL[i]}"></b>`).join('')}</div>
+      <p class="facts"><span>食べた量 ${f0(x.v[0])}kcal</span><span>目標 ${f0(x.kcal)}kcal${now && profile.cut && x.e.kcal < x.e.usual ? `（−${f0(x.e.usual - x.e.kcal)}モード）` : ''}${x.burned ? `（運動 +${f0(x.burned)}）` : ''}</span></p></div>
+    <div class="bento">${MEALS.map((m, i) => {
+      const xs = x.items.filter(a => a.m === i), k = total(xs)[0];
+      return `<button type="button" class="m${i}" data-do="open" data-i="${i}" aria-label="${m}に追加${xs.length ? `。いま${f0(k)}kcal` : ''}"><svg viewBox="0 0 176 140" aria-hidden="true">${PICS[i]}</svg><span>${m}</span><strong>${xs.length ? `${f0(k)}<i>kcal</i>` : 'まだ'}</strong><u class="plus"></u></button>`;
+    }).join('')}</div></div></section>
+  <div class="wrap cols"><div>
+    <section class="sect"><h2>食べたもの</h2>${meals}</section>
+    <section class="sect"><div class="row"><h2>運動</h2><button type="button" class="link" data-do="sport">追加</button></div>
+      <ul class="items">${x.ex.map(a => `<li><span class="it"><b>${esc(a.n)}</b><span class="num">${f0(a.k)}<small> kcal</small></span><small>${a.min}分</small></span><button type="button" class="x" data-do="delx" data-id="${a.id}" aria-label="${esc(a.n)}を削除">×</button></li>`).join('') || '<li class="empty">運動を記録すると、消費分だけ目標が増えます。</li>'}</ul></section>
+    <section class="sect"><h2>体重</h2><form class="grid" data-form="weight" style="margin-top:10px">${weightFields(w)}</form></section>
+  </div>
+  <section class="sect"><div class="row"><h2>${now ? '今日の栄養バランス' : '1日の判定'}</h2>${n ? `<span class="score num">${x.score}<i>点</i></span>` : ''}</div>
+    ${n ? `<p class="sub">${now ? 'ここまでに食べた分での判定です。' : ''}緑の帯が適正の範囲です。${x.items.some(a => a.k?.startsWith('b:')) ? '店や市販の商品は、公表されていない栄養素を0として数えるので、実際より少なめに出ます。' : ''}</p><ul class="adv">${advice(x)}</ul>` : '<p class="empty">食事を追加すると、適正かどうかを判定します。</p>'}
+    ${nutRows(x.v, x.rs)}</section></div>`;
+}
+const amount = a => a.u === 'g' ? `${f0(a.q * 100)}g` : `${esc(a.u)}${a.q === 1 ? '' : ` × ${+a.q.toFixed(2)}`}`;
+const weightFields = w => `<label>体重（kg）<input id="w-kg" inputmode="decimal" autocomplete="off" placeholder="${fx(weightOn(date), 1)}" value="${w?.w ?? ''}" required></label>
+  <label>体脂肪率（%・任意）<input id="w-fat" inputmode="decimal" autocomplete="off" value="${w?.f ?? ''}"></label><button class="pri full">${jp(date)}の体重を保存</button>`;
+
+// ---------- レシピ ----------
+const get = u => fetch(u).then(r => { if (!r.ok) throw new Error(u); return r.json(); });
+// 食品の全データは大きいので、検索やレシピを初めて開いたときに読む。
+let foodsJob = null;
+function needFoods() {
+  return foodsJob ||= Promise.all([get('foods.json'), get('ingredients.json')]).then(([f, ing]) => {
+    const list = f.map(([c, n, g, ...v]) => ({ n, g, u: 'g', q: 1, v, k: 'f:' + c, s: norm(n) }));
+    list.byCode = new Map(f.map(r => [r[0], r.slice(3)])); list.names = new Map(f.map(r => [r[0], r[1]])); foods = list;
+    readRecipe = recipeReader(ing, k => { const x = findFoods(k)[0]; return x && codeOf(x); });
+    if (dlg.open && sheet.tab === 'find' && $('#a-list')) drawHits();
+    drawRecipe();
+  }).catch(e => { console.error(e); foodsJob = null; toast('食品データを読み込めませんでした。通信を確認して、開き直してください'); });
+}
+function findFoods(q) {
+  const ok = searcher(q), k = norm(q.trim());
+  const rare = x => (/親・|和牛|交雑|中型種|二次品目|脂身 |赤肉|冷凍|素揚げ|天ぷら|夏採り|冬採り|（凝固剤/.test(x.n) ? 2 : 0) + (/ 生$/.test(x.n) ? 0 : 1);
+  const rank = x => x.s.split(' ').includes(k) ? -1 : x.s.startsWith(k) ? 0 : x.s.includes(k) ? 1 : 2;
+  const xs = foods.filter(x => ok(x.s)), meat = /肉/.test(q) ? xs.filter(x => x.g === 11) : [];
+  return (meat.length ? meat : xs).sort((a, b) => rank(a) - rank(b) || rare(a) - rare(b) || a.n.length - b.n.length);
+}
+const codeOf = x => +x.k.slice(2);
+const foodVec = codes => codes.reduce((s, c) => addv(s, foods.byCode.get(c), 1 / codes.length), zero());
+function cook() {
+  const out = readRecipe(recipe.text, recipe.fix, recipe.grams), serves = recipe.serves || out.serves || 1;
+  let all = zero(), open = 0;
+  for (const x of out.rows) { x.v = x.codes ? foodVec(x.codes) : null; if (x.v && x.g != null) all = addv(all, x.v, x.g / 100); else open++; }
+  return { ...out, serves, all, one: addv(zero(), all, 1 / serves), open, done: out.rows.length - open };
+}
+function recipeView() {
+  return `<section class="band" id="r-sum"></section>
+  <div class="wrap cols"><section class="sect"><h2>レシピ</h2><form class="grid" data-form="recipe" style="margin-top:12px">
+      <label class="full">料理の名前<input id="r-n" autocomplete="off" maxlength="60" placeholder="例：うちの肉じゃが" value="${esc(recipe.n)}"></label>
+      <label class="full">材料と分量（1行に1つ）<textarea id="r-text" rows="10" placeholder="豚こま 200g&#10;じゃがいも 3個&#10;玉ねぎ 1/2個&#10;しょうゆ 大さじ2&#10;砂糖 大さじ1&#10;サラダ油 小さじ1">${esc(recipe.text)}</textarea></label>
+      <label class="full">何人分<input id="r-serves" inputmode="decimal" autocomplete="off" value="${recipe.serves || ''}" placeholder="1"></label>
+      <button type="button" class="sec" data-do="recipecancel" style="min-height:48px">やめる</button><button class="pri">${recipe.id ? '変更を保存' : build ? 'セットに入れる' : 'この料理を登録'}</button></form></section>
+    <section class="sect"><h2>計算の内訳</h2><p class="sub">グラム数は直せます。食品が違うときは「変更」から選び直せます。</p><div id="r-rows"></div></section></div>`;
+}
+function drawRecipe(rows = true) {
+  if (!recipe || !$('#r-sum')) return;
+  if (!foods.length) { needFoods(); $('#r-sum').innerHTML = `<h1>${recipe.id ? 'レシピを編集' : 'レシピから作る'}</h1><p>食品データを読み込んでいます</p>`; return; }
+  const c = cook();
+  $('#r-serves').placeholder = c.serves;
+  $('#r-sum').innerHTML = `<h1>${recipe.id ? 'レシピを編集' : 'レシピから作る'}</h1><p class="big num" style="font-size:clamp(48px,13vw,76px);line-height:1.05">${f0(c.one[0])}<i>kcal／1人分</i></p>
+    <p class="facts">${[1, 2, 3, 6].map(i => `<span>${NUT[i][0]} ${fx(c.one[i], 1)}g</span>`).join('')}<span>全量（${+c.serves.toFixed(2)}人分）${f0(c.all[0])}kcal</span></p>${c.open ? `<p style="font-weight:700;margin-top:6px">まだ計算に入っていない材料が${c.open}つあります。</p>` : ''}`;
+  if (!rows) { for (const x of c.rows) { const e = document.querySelector(`[data-k="${CSS.escape(x.key)}"]`); if (e) e.textContent = x.v && x.g != null ? f0(x.v[0] * x.g / 100) + 'kcal' : '—'; } return; }
+  $('#r-rows').innerHTML = `<ul class="items">${c.rows.map((x, i) => `<li class="ing"><div><b>${esc(x.name)} <small>${esc(x.qty)}</small></b><small>${x.codes ? esc(x.codes.map(k => k ? foods.names.get(k) : '水（0kcal）').join('＋')) : '<span class="err">食品が見つかりません</span>'}</small>${!x.codes ? '' : x.g == null ? '<small class="err">グラム数を入力してください</small>' : !x.sure ? '<small class="low">近い食品で計算しています</small>' : ''}</div>
+      <button type="button" class="link" data-do="swap" data-id="${esc(x.id)}" data-n="${esc(x.name)}">${x.codes ? '変更' : '選ぶ'}</button>
+      <label><input id="rg-${i}" data-g="${esc(x.key)}" inputmode="decimal" autocomplete="off" aria-label="${esc(x.name)}のグラム数" value="${x.g ?? ''}">g</label><span class="num" data-k="${esc(x.key)}">${x.v && x.g != null ? f0(x.v[0] * x.g / 100) + 'kcal' : '—'}</span></li>`).join('') || '<li class="empty">材料を入力すると、ここに1つずつ表示します。</li>'}</ul>
+    ${c.skipped.length ? `<p class="sub" style="margin-top:8px">分量がないので計算していない行：${esc(c.skipped.join('、'))}</p>` : ''}
+    ${c.rows.length ? '<p class="sub" style="margin-top:8px">個数やさじは標準的な重さで換算した目安です。捨てるゆで汁や、残した煮汁の分は引いていません。</p>' : ''}`;
+}
+const newRecipe = (n = '') => ({ id: null, n, text: '', serves: null, fix: {}, grams: {} });
+let swapping = null;
+function drawSwap() { const q = $('#sw-q').value; $('#sw-list').innerHTML = (q.trim() ? findFoods(q).slice(0, 40) : []).map(x => `<li><button type="button" class="it" data-do="swapto" data-i="${codeOf(x)}"><b>${esc(x.n)}</b><span class="num">${f0(x.v[0])}<small> kcal</small></span><small>100gあたり</small></button></li>`).join('') || '<li class="empty">見つかりません。別の言い方で探してください。</li>'; }
+
+function setsView() {
+  if (recipe) return recipeView();
+  if (build) return buildView();
+  const sets = myList(), often = history(setMeal ?? guessMeal()).filter(x => !x.k?.startsWith('c:')).slice(0, 12), m = setMeal ?? guessMeal();
+  return `<section class="band"><h1>マイセット</h1><p style="font-weight:500">「追加」を押すと、${date === today() ? '今日' : jp(date)}の${MEALS[m]}に記録します。</p>
+    <div class="chips" role="group" aria-label="どの食事に追加するか">${MEALS.map((t, i) => `<button type="button" data-do="setmeal" data-i="${i}" aria-pressed="${m === i}">${t}</button>`).join('')}</div></section>
+  <div class="wrap cols"><section class="sect"><div class="row"><h2>登録したセット</h2></div><div class="row two"><button type="button" class="pri" data-do="newset">セットを作る</button><button type="button" class="pri" data-do="newrecipe">レシピから作る</button></div>
+    <ul class="items">${sets.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${x.items ? esc(x.items.map(a => a.n).join('、')) : esc(x.u) + (x.recipe ? '・自分のレシピ' : '')}</small><span class="num">${f0(x.v[0])}<small> kcal</small></span>
+      <button type="button" class="link" data-do="${x.recipe ? 'editrecipe' : x.items ? 'editset' : 'myedit'}" data-id="${x.id}">編集</button><button type="button" class="link" data-do="mydel" data-id="${x.id}">削除</button></div>
+      <button type="button" class="pri" data-do="addset" data-id="${x.id}" aria-label="${esc(x.n)}を${MEALS[m]}に追加">追加</button></li>`).join('') || '<li class="empty">よく食べる組み合わせは「セットを作る」から登録できます。検索にない自分の料理は「レシピから作る」で計算できます。食事のページの「セットに登録」なら、食べた記録からそのまま作れます。</li>'}</ul></section>
+  <section class="sect"><h2>よく食べるもの</h2><p class="sub">${MEALS[m]}の記録が多い順です。前回と同じ量で追加します。</p>
+    <ul class="items">${often.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${amount(x)}</small><span class="num">${f0(x.v[0] * x.q)}<small> kcal</small></span></div><button type="button" class="sec" data-do="again" data-id="${esc(x.k || x.n)}" aria-label="${esc(x.n)}を${MEALS[m]}に追加">追加</button></li>`).join('') || '<li class="empty">食事を記録すると、ここに自動で並びます。</li>'}</ul></section></div>`;
+}
+const guessMeal = () => { const h = new Date().getHours(); return h < 4 ? 3 : h < 10 ? 0 : h < 15 ? 1 : h < 17 ? 3 : 2; };
+function buildView() {
+  const v = total(build.items);
+  return `<section class="band"><h1>${build.id ? 'セットを編集' : '新しいセット'}</h1><p class="big num" style="font-size:clamp(48px,13vw,76px);line-height:1.05">${f0(v[0])}<i>kcal</i></p>
+    <p class="facts">${[1, 2, 3, 6].map(i => `<span>${NUT[i][0]} ${fx(v[i], 1)}g</span>`).join('')}</p></section>
+  <div class="wrap" style="max-width:720px;margin-inline:auto;padding-inline:16px"><form data-form="build"><label>セットの名前<input id="b-n" autocomplete="off" maxlength="60" placeholder="例：いつもの朝食" value="${esc(build.n)}"></label>
+    <div class="row" style="margin-top:22px"><h2>中身</h2></div><div class="row two"><button type="button" class="sec" data-do="buildadd">検索して選ぶ</button><button type="button" class="sec" data-do="newrecipe">レシピから作る</button></div>
+    <ul class="items">${build.items.map((a, i) => `<li><button type="button" class="it" data-do="buildedit" data-i="${i}"><b>${esc(a.n)}</b><span class="num">${f0(a.v[0] * a.q)}<small> kcal</small></span><small>${amount(a)}</small></button><button type="button" class="x" data-do="builddel" data-i="${i}" aria-label="${esc(a.n)}を外す">×</button></li>`).join('') || '<li class="empty">「検索して選ぶ」から、いつも一緒に食べるものを入れてください。</li>'}</ul>
+    <div class="row" style="margin-top:22px"><button type="button" class="sec" data-do="buildcancel" style="flex:1;min-height:48px">やめる</button><button class="pri" style="flex:2">${build.id ? '変更を保存' : 'セットを登録'}</button></div></form></div>`;
+}
+
+// 「からだ」のタブの中で、体重と健診を切り替える。
+const bodyTabs = t => `<div class="seg" role="group" aria-label="からだの記録">${[['weight', '体重'], ['health', '健康診断']].map(([k, n]) => `<a href="#${k}" ${t === k ? 'aria-current="page"' : ''}>${n}</a>`).join('')}</div>`;
+function weightView() {
+  const xs = weightList(), last = xs.at(-1), e = plan(), w = weights[date.slice(0, 4)]?.[date];
+  const ago = last && xs.filter(x => x.d <= shift(last.d, -30)).at(-1), diff = ago ? last.w - ago.w : null;
+  const togo = e.gap;
+  return `<section class="band">${bodyTabs('weight')}<div class="row"><h1>${!last ? '体重を記録するとグラフになります' : Math.abs(togo) < .05 ? '目標体重に届いています' : `目標まであと${fx(Math.abs(togo), 1)}kg`}</h1></div>
+    <div class="chips" role="group" aria-label="表示">${[[30, '1か月'], [90, '3か月'], [365, '1年'], [0, 'すべて']].map(([n, t]) => `<button type="button" data-do="range" data-i="${n}" aria-pressed="${range === n}">${t}</button>`).join('')}<button type="button" data-do="body" aria-pressed="${body === 'f'}">体脂肪率</button></div>
+    <svg class="chart" id="wchart" role="img" aria-label="${body === 'f' ? '体脂肪率' : '体重'}の推移"></svg><p id="wtip" style="min-height:26px;font-weight:500">${xs.length ? 'グラフに触れると、その日の値が出ます。太い線は7日間の平均です。' : ''}</p></section>
+  <div class="wrap cols"><section class="sect"><h2>記録する</h2><form class="grid" data-form="weight" style="margin-top:10px"><label class="full">日付<input type="date" id="jump" value="${date}" max="${today()}"></label>${weightFields(w)}</form>
+    <div class="keys"><div>いまの体重<strong>${fx(weightOn(today()), 1)}<i>kg</i></strong></div><div>BMI<strong>${fx(e.bmi, 1)}</strong></div><div>30日前との差<strong>${diff == null ? '—' : (diff > 0 ? '+' : '') + fx(diff, 1) + '<i>kg</i>'}</strong></div></div></section>
+  <section class="sect"><h2>これまでの記録</h2><ul class="items">${xs.slice(-30).reverse().map(x => `<li><button type="button" class="it" data-do="pickw" data-id="${x.d}"><b>${jp(x.d)}</b><span class="num">${fx(x.w, 1)}<small> kg${x.f ? `　${fx(x.f, 1)}%` : ''}</small></span></button><button type="button" class="x" data-do="delw" data-id="${x.d}" aria-label="${jp(x.d)}の体重を削除">×</button></li>`).join('') || '<li class="empty">まだ記録がありません。</li>'}</ul></section></div>`;
+}
+function drawWeight() {
+  const svg = $('#wchart'); if (!svg) return;
+  const key = body, all = weightList().filter(x => x[key]), W = svg.clientWidth, H = svg.clientHeight, L = 40, R = 14, T = 16, B = 28;
+  const end = at(today()).getTime(), DAY = 864e5, from = range ? end - range * DAY : all.length ? Math.min(at(all[0].d).getTime(), end - 7 * DAY) : end - 30 * DAY;
+  const pts = all.map(x => ({ ...x, t: at(x.d).getTime() })), avg = pts.map(p => { const q = pts.filter(o => o.t <= p.t && o.t > p.t - 7 * DAY); return { t: p.t, v: q.reduce((s, o) => s + o[key], 0) / q.length }; });
+  const vis = pts.filter(p => p.t >= from), goal = key === 'w' ? profile.goal : null;
+  const vals = vis.map(p => p[key]).concat(goal ?? [], vis.length ? [] : [key === 'w' ? weightOn(today()) : 20]);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const padv = Math.max(.6, (hi - lo) * .1); lo -= padv; hi += padv;
+  const X = t => L + (t - from) / (end - from || 1) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const step = [.5, 1, 2, 5, 10, 20].find(s => (hi - lo) / s <= 6) || 50; let g = '';
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".18"/><text x="${L - 7}" y="${Y(v) + 4}" text-anchor="end">${+v.toFixed(1)}</text>`;
+  const n = W < 500 ? 3 : 6;
+  for (let i = 0; i <= n; i++) { const t = from + (end - from) * i / n, d = new Date(t); g += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === n ? 'end' : 'middle'}">${end - from > 400 * DAY ? d.getFullYear() + '/' : ''}${d.getMonth() + 1}/${d.getDate()}</text>`; }
+  if (goal) g += `<line x1="${L}" x2="${W - R}" y1="${Y(goal)}" y2="${Y(goal)}" stroke="var(--red)" stroke-width="2" stroke-dasharray="7 6"/><text x="${W - R}" y="${Y(goal) - 7}" text-anchor="end" style="fill:var(--red);font-weight:700">目標 ${fx(goal, 1)}kg</text>`;
+  const line = avg.filter(p => p.t >= from).map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join('');
+  g += `<path d="${line}" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`;
+  g += vis.map(p => `<circle cx="${X(p.t)}" cy="${Y(p[key])}" r="${vis.length > 120 ? 2 : 4}" fill="var(--yolk)" stroke="currentColor" stroke-width="2"/>`).join('');
+  svg.innerHTML = g + '<circle id="wdot" r="7" fill="var(--btn)" hidden/>';
+  svg.onpointermove = svg.onpointerdown = ev => {
+    if (!vis.length) return;
+    const x = ev.clientX - svg.getBoundingClientRect().left, p = vis.reduce((a, b) => Math.abs(X(b.t) - x) < Math.abs(X(a.t) - x) ? b : a);
+    const dot = $('#wdot'); dot.removeAttribute('hidden'); dot.setAttribute('cx', X(p.t)); dot.setAttribute('cy', Y(p[key]));
+    $('#wtip').textContent = `${jp(p.d)}　${fx(p.w, 1)}kg${p.f ? `　体脂肪率 ${fx(p.f, 1)}%` : ''}`;
+  };
+}
+
+// ---------- 集計 ----------
+const RADAR = [[0, 'エネルギー'], [1, 'たんぱく質'], [2, '脂質'], [3, '炭水化物'], [5, '食物繊維'], [8, 'カルシウム'], [9, '鉄'], [13, 'ビタミンC']];
+const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
+// from〜to（両端を含む）の記録をまとめる。画面とPDFの両方で使う。
+function summary(from, to, byMonth) {
+  const list = []; for (let d = from; d <= to; d = shift(d, 1)) list.push(dayInfo(d));
+  const has = list.filter(x => x.items.length), n = has.length;
+  const avg = has.reduce((s, x) => addv(s, x.v, 1 / n), zero()), kcal = n ? has.reduce((s, x) => s + x.kcal, 0) / n : plan(to).kcal, rs = ranges(profile, plan(to).age, kcal);
+  const mealAvg = xs => MEALS.map((_, m) => xs.reduce((s, x) => s + total(x.items.filter(a => a.m === m))[0], 0) / xs.length);
+  const size = list.length > 45 ? Math.ceil(list.length / 13 / 7) * 7 : 1, bars = [];
+  const months = [];
+  if (byMonth) for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = monthOf(m + '-01', 1)) {
+    const xs = has.filter(x => x.d.startsWith(m)), w = weightList().filter(x => x.d.startsWith(m)), k = xs.length;
+    months.push({ id: m, n: k, kcal: k && xs.reduce((s, x) => s + x.v[0], 0) / k, score: k && xs.reduce((s, x) => s + x.score, 0) / k, good: xs.filter(x => judge(x.v[0], x.rs[0]) === 'ok').length, w: w.length ? w.reduce((s, x) => s + x.w, 0) / w.length : null });
+    bars.push({ label: +m.slice(5) + '月', from: m, to: m, n: k, parts: k ? mealAvg(xs) : null });
+  }
+  else for (let i = list.length; i > 0; i -= size) { const part = list.slice(Math.max(0, i - size), i), xs = part.filter(x => x.items.length); bars.unshift({ label: md(part[0].d), from: part[0].d, to: part.at(-1).d, n: xs.length, parts: xs.length ? mealAvg(xs) : null }); }
+  const week = [1, 2, 3, 4, 5, 6, 0].map(w => { const xs = has.filter(x => at(x.d).getDay() === w); return { label: '日月火水木金土'[w], v: xs.length ? xs.reduce((s, x) => s + x.v[0], 0) / xs.length : 0 }; });
+  const foods = new Map(); for (const x of has) for (const a of x.items) { const f = foods.get(a.n) || { n: a.n, k: 0, c: 0 }; f.k += a.v[0] * a.q; f.c++; foods.set(a.n, f); }
+  const ws = weightList(), win = ws.filter(x => x.d >= from && x.d <= to);
+  const pos = d => list.length > 1 ? Math.round((at(d) - at(from)) / 864e5) / (list.length - 1) : 1;
+  return { from, to, list, has, n, avg, kcal, rs, bars, size, week, pos, months, top: [...foods.values()].sort((a, b) => b.k - a.k).slice(0, 6),
+    good: has.filter(x => judge(x.v[0], x.rs[0]) === 'ok').length, score: n ? has.reduce((s, x) => s + x.score, 0) / n : 0, win,
+    wpts: win.map(x => { const q = ws.filter(o => o.d <= x.d && o.d > shift(x.d, -7)); return { x: pos(x.d), raw: x.w, v: q.reduce((s, o) => s + o.w, 0) / q.length, d: x.d }; }),
+    radar: RADAR.map(([i, name]) => ({ i, name, v: avg[i] / (i ? rs[i][0] : kcal) })) };
+}
+// グラフの中身。draw(pen, 幅, 高さ, 文字の大きさ)
+const pfcRows = S => [[1, 'たんぱく質', 4, 20], [2, '脂質', 9, 30], [3, '炭水化物', 4, 65]].map(([i, name, k]) => {
+  const e = S.avg[1] * 4 + S.avg[2] * 9 + S.avg[3] * 4 || 1, share = S.avg[i] * k / e * 100, zone = [S.rs[i][0] * k / S.kcal * 100, S.rs[i][1] * k / S.kcal * 100];
+  return { name, note: `${f0(share)}%（目安 ${f0(zone[0])}〜${f0(zone[1])}%）`, v: share, max: i === 3 ? 100 : 50, zone };
+});
+const lineLabels = S => S.months.length > 1 ? [S.months[0], S.months.at(-1)].map(m => +m.id.slice(5) + '月') : S.list.length > 1 ? [S.from, shift(S.from, Math.floor((S.list.length - 1) / 2)), S.to].filter((d, i, a) => a.indexOf(d) === i).map(md) : [md(S.to)];
+const DRAW = {
+  stack: (S, pen, W, H, z) => Charts.stack(pen, W, H, S.bars, S.kcal, z),
+  radar: (S, pen, W, H, z) => Charts.radar(pen, W, H, S.radar, S.prev, z),
+  score: (S, pen, W, H, z) => Charts.line(pen, W, H, S.months.length ? S.months.filter(m => m.n).map(m => ({ x: S.months.length > 1 ? S.months.indexOf(m) / (S.months.length - 1) : 1, v: m.score })) : S.has.map(x => ({ x: S.pos(x.d), v: x.score })), { lo: 0, hi: 100, unit: '点', labels: lineLabels(S), size: z }),
+  weight: (S, pen, W, H, z) => {
+    const vs = S.wpts.flatMap(p => [p.v, p.raw]).concat(profile.goal), lo = Math.min(...vs), hi = Math.max(...vs), g = Math.max(.6, (hi - lo) * .12);
+    return Charts.line(pen, W, H, S.wpts, { lo: lo - g, hi: hi + g, goal: profile.goal, unit: 'kg', digits: 1, dots: S.wpts.length <= 100, labels: lineLabels(S), size: z });
+  },
+  week: (S, pen, W, H, z) => Charts.bars(pen, W, H, S.week, z),
+  pfc: (S, pen, W, H, z) => Charts.rows(pen, W, pfcRows(S), z),
+  top: (S, pen, W, H, z) => { const all = S.has.reduce((s, x) => s + x.v[0], 0) || 1, cut = pen.cut || ((s, w) => { const n = Math.floor(w / z); return s.length > n ? s.slice(0, n - 1) + '…' : s; }); return Charts.rows(pen, W, S.top.map(f => ({ name: cut(f.n, W - z * 9.5, z, true), note: `${f0(f.k)}kcal・${f.c}回`, v: f.k, max: S.top[0].k })), z); }
+};
+const TIPS = {
+  stack: (S, i) => { const b = S.bars[i]; return (b.from === b.to ? jp(b.from) : `${md(b.from)}〜${md(b.to)}の平均`) + (b.parts ? `　${f0(b.parts.reduce((a, c) => a + c, 0))}kcal（${MEALS.map((m, k) => `${m[0]}${f0(b.parts[k])}`).join('・')}）` : '　記録なし'); },
+  score: (S, i) => { const x = S.has[i]; return `${jp(x.d)}　${x.score}点`; },
+  weight: (S, i) => { const p = S.wpts[i]; return p ? `${jp(p.d)}　${fx(p.raw, 1)}kg（7日平均 ${fx(p.v, 1)}kg）` : ''; }
+};
+let shown = null;
+function drawCharts() {
+  if (!shown || !view.contains($('[data-chart]'))) return;
+  view.querySelectorAll('[data-chart]').forEach(svg => {
+    const k = svg.dataset.chart, W = svg.clientWidth, H = +svg.dataset.h || (k === 'top' ? shown.top.length : 3) * 14 * 3.3, pen = svgPen();
+    const map = DRAW[k](shown, pen, W, H, H === +svg.dataset.h ? 13 : 14);
+    svg.setAttribute('height', H); svg.innerHTML = pen.out.join('');
+    if (TIPS[k]) svg.onpointermove = svg.onpointerdown = ev => { const t = $(`[data-tip="${k}"]`); t.textContent = TIPS[k](shown, map.at(ev.clientX - svg.getBoundingClientRect().left)); };
+  });
+}
+const MEAL_LEGEND = () => `<p class="legend">${MEALS.map((m, i) => `<span><i class="sw" style="background:var(--c-m${i})"></i>${m}</span>`).join('')}</p>`;
+function reportView() {
+  const end = shift(today(), -1), S = shown = summary(shift(today(), -span), end), n = S.n;
+  const chips = `<div class="chips" role="group" aria-label="期間">${[[7, '7日間'], [30, '30日間'], [90, '90日間']].map(([k, t]) => `<button type="button" data-do="span" data-i="${k}" aria-pressed="${span === k}">${t}</button>`).join('')}</div>`;
+  const pdf = pdfButtons();
+  if (!n) { shown = null; return `<section class="band"><h1>この期間の食事記録はまだありません</h1>${chips}${pdf}</section><div class="wrap"><p class="empty">食事を記録した日が、翌日からここに集計されます。</p></div>`; }
+  const before = span < 90 ? summary(shift(today(), -span * 2), shift(today(), -span - 1)) : null;
+  S.prev = before?.n >= 3 ? before.radar.map(a => a.v) : null;
+  const wd = S.win.length > 1 ? S.win.at(-1).w - S.win[0].w : null, far = S.radar.filter(a => a.v < 1 && judge(S.avg[a.i], S.rs[a.i]) === 'low').sort((a, b) => a.v - b.v).slice(0, 2);
+  const chart = (k, h, label) => `<svg data-chart="${k}" ${h ? `data-h="${h}"` : ''} role="img" aria-label="${label}"></svg>`;
+  return `<section class="band"><h1>記録した${n}日のうち、${S.good}日がエネルギー適正</h1>${chips}
+    <div class="keys"><div>1日の平均<strong>${f0(S.avg[0])}<i>kcal</i></strong></div><div>平均点<strong>${f0(S.score)}<i>点</i></strong></div><div>体重の変化<strong>${wd == null ? '—' : (wd > 0 ? '+' : '') + fx(wd, 1) + '<i>kg</i>'}</strong></div><div>食塩<strong>${fx(S.avg[6], 1)}<i>g／日</i></strong></div></div>${pdf}</section>
+  <div class="wrap cards">
+    <section class="sect"><h2>カロリーの推移</h2>${S.size > 1 ? `<p class="sub">${S.size}日ごとの平均です。</p>` : ''}${chart('stack', 250, `1日ごとの摂取カロリー。平均${f0(S.avg[0])}kcal、目標${f0(S.kcal)}kcal`)}${MEAL_LEGEND()}<p class="tip sub" data-tip="stack">グラフに触れると、その日の値が出ます。</p></section>
+    <section class="sect"><h2>栄養バランス</h2><p class="sub">${far.length ? `${far.map(a => a.name).join('と')}が目安に届いていません。` : '目安に届いています。'}緑の点線が目安（100%）です。</p>${chart('radar', 330, S.radar.map(a => `${a.name}${f0(a.v * 100)}%`).join('、'))}<p class="legend"><span><i class="ln" style="color:var(--c-main)"></i>この${span}日間</span>${S.prev ? `<span><i class="ln" style="border-top-style:dotted"></i>その前の${span}日間</span>` : ''}</p></section>
+    <section class="sect"><h2>点数の推移</h2>${chart('score', 200, `点数の推移。平均${f0(S.score)}点`)}<p class="tip sub" data-tip="score"></p></section>
+    <section class="sect"><h2>体重の推移</h2>${S.wpts.length ? chart('weight', 220, '体重の推移') + '<p class="tip sub" data-tip="weight">点は記録した体重、線は7日間の平均です。</p>' : '<p class="empty">この期間の体重の記録はありません。</p>'}</section>
+    <section class="sect"><h2>三大栄養素の割合</h2><p class="sub">カロリーのうち、どこからとったかの割合です。緑の帯が目安です。</p>${chart('pfc', 0, pfcRows(S).map(r => r.name + r.note).join('、'))}</section>
+    <section class="sect"><h2>曜日ごとの平均</h2><p class="sub">1日あたりのkcal</p>${chart('week', 190, S.week.map(w => `${w.label}曜${f0(w.v)}kcal`).join('、'))}</section>
+    <section class="sect"><h2>カロリーの多かった食べもの</h2>${chart('top', 0, S.top.map(f => `${esc(f.n)}${f0(f.k)}kcal`).join('、'))}</section>
+    <section class="sect"><h2>栄養素の平均</h2>${nutRows(S.avg, S.rs)}</section>
+    <section class="sect"><h2>日ごとの記録</h2><ul class="items">${S.has.slice(-14).reverse().map(x => { const j = judge(x.v[0], x.rs[0]); return `<li><button type="button" class="it" data-do="goday" data-id="${x.d}"><b>${jp(x.d)} <span class="st ${j}">${word[j]}</span></b><span class="num">${f0(x.v[0])}<small> kcal　${x.score}点</small></span></button></li>`; }).join('')}</ul></section></div>`;
+}
+
+// ---------- まとめPDF（月ごと・年ごと） ----------
+const KEEP = 18; // さかのぼれる月数
+const monthOf = (d, n = 0) => { const x = at(d.slice(0, 7) + '-01'); x.setMonth(x.getMonth() + n); return iso(x).slice(0, 7); };
+const lastDay = m => shift(monthOf(m + '-01', 1) + '-01', -1);
+const hasLog = (from, to) => [...days.keys()].some(d => d >= from && d <= to && itemsOf(d).length) || weightList().some(x => x.d >= from && x.d <= to);
+const period = id => id.length === 4 ? { id, year: true, from: id + '-01-01', to: [id + '-12-31', today()].sort()[0], name: `${id}年の総まとめ` }
+  : { id, year: false, from: id + '-01', to: lastDay(id), name: `${+id.slice(0, 4)}年${+id.slice(5)}月のまとめ` };
+// 終わった月だけを新しい順に。記録のない月は出さない。
+const monthList = () => [...Array(KEEP)].map((_, i) => period(monthOf(today(), -1 - i))).filter(p => hasLog(p.from, p.to));
+// 1年分は12月になったら出す。年が明けても、その12月が18か月の中にある間は残す。
+const yearList = () => { const y = +today().slice(0, 4), out = []; if (today().slice(5, 7) === '12') out.push(y); for (let i = y - 1; `${i}-12` >= monthOf(today(), -KEEP); i--) out.push(i); return out.map(i => period(String(i))); };
+let pastJob = null, loadedFrom = oldest;
+const loadPast = () => pastJob ||= (async () => {
+  const from = [monthOf(today(), -KEEP - 1) + '-01', ...yearList().map(p => p.from)].sort()[0];
+  if (from < oldest) for (const r of await store.all('days', shift(from, -1))) if (r.id < oldest) days.set(r.id, r.data);
+  if (from < loadedFrom) loadedFrom = from;
+})().catch(e => { pastJob = null; throw e; });
+const saveBtns = (p, label) => `<button type="button" class="${label ? 'pri' : 'sec'}" data-do="pdf" data-id="${p.id}" aria-label="${p.name}を保存">${label || '保存'}</button>${store.savePdf ? `<button type="button" class="sec" data-do="pdf" data-id="${p.id}" data-to="drive" aria-label="${p.name}をドライブに保存">ドライブ</button>` : ''}`;
+function pdfButtons() {
+  const last = period(monthOf(today(), -1)), y = today().slice(5, 7) === '12' ? period(today().slice(0, 4)) : null;
+  return `<div class="pdfs">${y ? `<div>${saveBtns(y, `${y.name}をPDFで保存`)}</div>` : ''}${hasLog(last.from, last.to) ? `<div>${saveBtns(last, `${+last.id.slice(5)}月のまとめをPDFで保存`)}</div>` : ''}<div><button type="button" class="sec" data-do="pdflist">これまでのまとめ（18か月分）</button></div></div>`;
+}
+async function openPdfList() {
+  small.innerHTML = '<div class="row"><h2>まとめをPDFで保存</h2><button type="button" class="close" data-do="close">閉じる</button></div><p class="sub">1か月が終わると、その月のまとめが増えます。</p><ul class="items" id="pdf-list"><li class="empty">記録を集めています</li></ul>';
+  small.showModal();
+  const ul = $('#pdf-list');
+  try { await loadPast(); } catch (e) { console.error(e); ul.innerHTML = '<li class="empty">記録を読み込めませんでした。通信を確認して、開き直してください。</li>'; return; }
+  const ps = [...yearList().filter(p => hasLog(p.from, p.to)), ...monthList()];
+  ul.innerHTML = ps.map(p => {
+    let n = 0; for (const d of days.keys()) if (d >= p.from && d <= p.to && itemsOf(d).length) n++;
+    return `<li class="pdfrow"><div><b>${p.name}</b><small>食事の記録 ${n}日${p.year && p.to === today() ? '（今日まで）' : ''}</small></div>${saveBtns(p)}</li>`;
+  }).join('') || '<li class="empty">まだ終わった月の記録がありません。月が変わると、ここに出ます。</li>';
+}
+async function savePdf(id, where) {
+  const p = period(id); let made;
+  try {
+    await loadPast();
+    const S = summary(p.from, p.to, p.year), b = p.year ? summary(`${id - 1}-01-01`, `${id - 1}-12-31`, true) : summary(monthOf(p.from, -1) + '-01', shift(p.from, -1));
+    S.prev = b.n >= 3 && b.from >= loadedFrom ? b.radar.map(a => a.v) : null; S.prevName = p.year ? '前の年' : '前の月';
+    made = { ...await Pdf.make(p.name, d => pdfPages(d, S, p)), name: `${p.name}.pdf` };
+  } catch (e) { console.error(e); return toast('PDFを作れませんでした。通信を確認して、もう一度お試しください'); }
+  if (where === 'drive') { try { await store.savePdf(made.name, made.blob); toast('Googleドライブの「ロゴケン」に保存しました'); } catch (e) { loginError(e); } return; }
+  if (window.claude?.use) {
+    const dl = await claude.use('downloads');
+    if (!dl?.save) return toast('この画面では保存できません。ブラウザで開いてお試しください');
+    try { await dl.save({ filename: made.name, data: made.blob }); toast(`${p.name}を保存しました`); }
+    catch (e) { if (e?.code !== 'declined') toast(e?.code === 'host_unavailable' ? 'このアプリでは保存できません。ブラウザで開いてお試しください' : e?.code === 'rate_limited' ? '少し待ってから、もう一度押してください' : '保存できませんでした。もう一度お試しください'); }
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(made.blob); a.download = made.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function pdfPages(d, S, p) {
+  const L = d.M, R = d.W - d.M, CW = R - L, half = (CW - 28) / 2, X2 = L + half + 28;
+  const title = (x, y, t, note) => { d.text(x, y + 14, t, { size: 14, bold: true }); if (note) d.text(x, y + 28, note, { size: 8.5, col: 'sub' }); };
+  const put = (k, x, y, w, h, z = 9) => d.shift(x, y, () => DRAW[k](S, d, w, h, z));
+  const none = (x, y, t) => d.text(x, y, t, { size: 10, col: 'sub' });
+  d.rect(0, 0, d.W, 96, '#ffd45c'); d.text(L, 46, p.name, { size: 22, bold: true });
+  d.text(L, 70, `${dateY(S.from)}〜${dateY(S.to)}　食事を記録した日 ${S.n}日／${S.list.length}日`, { size: 11 });
+  const wd = S.win.length > 1 ? S.win.at(-1).w - S.win[0].w : null, sign = v => (v > 0 ? '+' : '') + fx(v, 1);
+  const keys = [['1日の平均', S.n ? f0(S.avg[0]) + 'kcal' : '—'], ['1日の目標', f0(S.kcal) + 'kcal'], ['平均点', S.n ? f0(S.score) + '点' : '—'], ['エネルギー適正', `${S.good}日`], ['体重の変化', wd == null ? '—' : sign(wd) + 'kg']], kw = (CW - 32) / 5;
+  keys.forEach(([a, b], i) => { const x = L + i * (kw + 8); d.rect(x, 116, kw, 48, 'soft', 10); d.text(x + 10, 133, a, { size: 9, col: 'sub' }); d.text(x + 10, 153, b, { size: 15, bold: true }); });
+  title(L, 186, p.year ? 'カロリーの推移（月ごとの1日平均）' : 'カロリーの推移');
+  if (S.n) {
+    put('stack', L, 210, CW, 180);
+    MEALS.forEach((m, i) => { const x = L + 42 + i * 52; d.rect(x, 398, 9, 9, 'm' + i, 2); d.text(x + 13, 406.5, m, { size: 9 }); });
+    title(L, 436, '栄養バランス', '緑の点線が目安（100%）'); put('radar', L, 472, half, 250);
+    d.line([[L, 738], [L + 16, 738]], 'main', 2.5); d.text(L + 21, 741, p.year ? 'この年' : 'この月', { size: 9 });
+    if (S.prev) { d.line([[L + 66, 738], [L + 82, 738]], 'sub', 2, { dash: '2 5' }); d.text(L + 87, 741, S.prevName, { size: 9 }); }
+    title(X2, 436, '三大栄養素の割合', '緑の帯が目安'); put('pfc', X2, 476, half, 0, 10);
+    title(X2, 600, '曜日ごとの平均（kcal）'); put('week', X2, 622, half, 110, 8.5);
+  } else none(L, 224, 'この期間の食事の記録はありません。');
+  d.page();
+  title(L, 40, p.year ? '点数の推移（月ごとの平均）' : '点数の推移'); S.n ? put('score', L, 62, half, 150) : none(L, 78, '食事の記録はありません。');
+  title(X2, 40, '体重の推移'); S.wpts.length ? put('weight', X2, 62, half, 150) : none(X2, 78, '体重の記録はありません。');
+  if (S.n) {
+    title(L, 238, '栄養素の1日平均', '緑の帯が目安の範囲');
+    NUT.forEach(([n, u, k], i) => {
+      const [lo, hi] = S.rs[i], j = judge(S.avg[i], S.rs[i]), y = 288 + i * 18, bx = L + 82, bw = 210, X = v => Math.min(1, v / ((hi ?? lo) * 1.45)) * bw;
+      d.text(L, y, n, { size: 9.5, bold: true }); d.rect(bx, y - 8, bw, 9, 'soft', 4.5);
+      d.rect(bx + X(lo ?? 0), y - 8, (hi == null ? bw : X(hi)) - X(lo ?? 0), 9, 'zone', 2); d.rect(bx, y - 5.5, X(S.avg[i]), 4, { ok: 'ok', low: 'low', high: 'red' }[j], 2);
+      d.text(bx + bw + 62, y, fx(S.avg[i], k) + u, { size: 9.5, at: 'end' }); d.text(bx + bw + 72, y, `目安 ${goalText(S.rs[i], i)}`, { size: 8.5, col: 'sub' }); d.text(R, y, word[j], { size: 9, at: 'end', col: { ok: 'ok', low: 'low', high: 'red' }[j] });
+    });
+    title(L, 552, 'カロリーの多かった食べもの'); put('top', L, 576, CW, 0, 10);
+  }
+  if (!p.year) return;
+  d.page(); title(L, 40, '月ごとのまとめ');
+  const cols = [['月', 0], ['記録した日', 100], ['平均カロリー', 190], ['平均点', 260], ['適正の日', 330], ['平均体重', 410], ['前の月との差', CW]];
+  cols.forEach(([t, x], i) => d.text(L + x, 78, t, { size: 9, col: 'sub', at: i ? 'end' : 'start' })); d.line([[L, 85], [R, 85]], 'ink', 1);
+  let before = null;
+  S.months.forEach((m, i) => {
+    const y = 104 + i * 24, w = m.w, cells = [`${+m.id.slice(5)}月`, `${m.n}日`, m.n ? f0(m.kcal) + 'kcal' : '—', m.n ? f0(m.score) + '点' : '—', m.n ? `${m.good}日` : '—', w ? fx(w, 1) + 'kg' : '—', w && before ? sign(w - before) + 'kg' : '—'];
+    cells.forEach((t, k) => d.text(L + cols[k][1], y, t, { size: 10.5, at: k ? 'end' : 'start', bold: !k })); d.line([[L, y + 8], [R, y + 8]], 'line', .6); if (w) before = w;
+  });
+}
+
+function goalView() {
+  const p = profile || {}, opt = (xs, v) => xs.map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('');
+  return `<section class="band">${profile ? '<h1>目標と設定</h1>' : '<h1 style="font-size:28px">まず、あなたに合うカロリーを計算します</h1><p>入力した内容は、あなただけが見られます。</p>'}<div id="plan"></div></section>
+  <div class="wrap cols"><section class="sect"><h2>からだと目標</h2><form class="grid" data-form="profile" style="margin-top:12px">
+    <label>性別<select id="p-sex">${opt([['m', '男性'], ['f', '女性']], p.sex || 'm')}</select></label><label>生年月日<input id="p-birth" type="date" min="1920-01-01" max="${shift(today(), -18 * 366)}" value="${p.birth || ''}" required></label>
+    <label>身長（cm）<input id="p-height" inputmode="decimal" autocomplete="off" value="${p.height || ''}" required></label>
+    ${profile ? `<label>目標体重（kg）<input id="p-goal" inputmode="decimal" autocomplete="off" value="${p.goal}" required></label>` : `<label>今の体重（kg）<input id="p-now" inputmode="decimal" autocomplete="off" required></label><label class="full">目標体重（kg）<input id="p-goal" inputmode="decimal" autocomplete="off" required></label>`}
+    <label class="full">ふだんの活動量<select id="p-pal">${opt(PALS, p.pal || 1.5)}</select></label><label class="full">体重を変えるペース<select id="p-pace">${opt(PACES, p.pace ?? 1)}</select></label>
+    <label class="full">推奨カロリーを下げるモード<select id="p-cut" aria-describedby="p-cutnote">${opt(CUTS, p.cut || 0)}</select></label><p id="p-cutnote" class="sub full">このアプリが計算した1日の推奨カロリーから、選んだ分を引いて表示します。下限は${f0(CUT_MIN)}kcalです。</p>
+    <label class="full" id="p-prow" style="display:flex;align-items:center;gap:10px;font-weight:500"><input id="p-period" type="checkbox" style="width:24px;min-height:24px;margin:0" ${p.period ? 'checked' : ''}>月経がある（鉄の目安に使います）</label>
+    <p id="p-err" class="err full" role="alert"></p><button class="pri full">${profile ? '変更を保存' : 'この目標で始める'}</button></form></section>
+  <section class="sect"><h2>${profile ? 'データと計算' : '計算のしかた'}</h2>
+    ${store.place === 'drive' ? `<details open><summary>Googleドライブ</summary><p id="g-state">${esc(driveState())}</p><p class="sub">「ロゴケン」フォルダに保存しています。1時間ほどたつと、「Googleとつなぎ直す」のボタンが出ることがあります。</p><div class="row" style="margin:8px 0"><button type="button" class="sec" data-do="gsync">いま同期する</button><button type="button" class="sec" data-do="glogout">この端末からログアウト</button></div><p><a href="privacy.html">プライバシーポリシー</a></p></details>` : ''}
+    ${profile ? `<details><summary>バックアップと復元</summary><p class="sub">全記録を文字データにします。コピーしてメモなどに保管できます。</p><div class="row" style="margin:8px 0"><button type="button" class="sec" data-do="export">全記録を取り出す</button><button type="button" class="sec" data-do="copyall">コピー</button><button type="button" class="sec" data-do="import">貼り付けた記録を戻す</button></div><textarea id="dump" rows="5" aria-label="バックアップの文字データ"></textarea></details>` : ''}
+    <details ${profile ? '' : 'open'}><summary>目標カロリー</summary><p>基礎代謝（国立健康・栄養研究所の式）に活動量を掛けて、1日に使うエネルギーを出します。減量中は体脂肪1kgを約7,200kcalとして差し引き、基礎代謝は下回らないようにします（「推奨カロリーを下げるモード」を使うときは下回ることがあります）。体重を記録すると自動で計算し直します。</p></details>
+    <details><summary>栄養素の判定と点数</summary><p>「日本人の食事摂取基準（2025年版）」の18歳以上の値を使います。エネルギーは目標の±10%を適正とします。点数はこのアプリ独自の計算で、妊娠・授乳中や治療中の方の基準には対応していません。</p></details>
+    <details><summary>健診の判定</summary><p>厚生労働省「標準的な健診・保健指導プログラム」の判定値と比べます。クレアチニン・尿酸・白血球・血小板と、LDL・血糖の低い側、尿検査は日本人間ドック・予防医療学会の2026年度判定区分を使います。診断ではなく目安です。</p></details>
+    <details><summary>食品データ</summary><p>食品は文部科学省「日本食品標準成分表（八訂）増補2023年」を加工して使用しています。メニューの値は、一般的な材料と分量から計算したおおよその値です。</p><p>コンビニ・お菓子・外食の商品は、2026年12月までに店やメーカーの公表値と公開データ（tabedata-mcp、kalori）から集めました。商品の入れ替えや改定で変わるので、パッケージの表示と違うときは「数値で入力」を使ってください。</p></details>
+  </section></div>`;
+}
+function readProfile() {
+  const g = id => $('#p-' + id), p = { sex: g('sex').value, birth: g('birth').value, height: numIn(g('height').value), goal: numIn(g('goal').value), pal: +g('pal').value, pace: +g('pace').value, cut: +g('cut').value, period: g('sex').value === 'f' && g('period').checked, start: profile ? profile.start : numIn(g('now').value) };
+  const now = profile ? weightOn(today()) : p.start;
+  let err = '';
+  if (!p.birth || !p.height || !p.goal || !now) err = 'empty';
+  else if (ageOn(p.birth, today()) < 18) err = '18歳以上の基準で計算するため、18歳未満では使えません。';
+  else if (p.height < 120 || p.height > 220) err = '身長はcmで入力してください（例 165）。';
+  else if (now < 25 || now > 250 || p.goal > 250) err = '体重はkgで入力してください（例 60.5）。';
+  else { const min = Math.ceil(18.5 * (p.height / 100) ** 2 * 10) / 10; if (p.goal < min) err = `目標体重は${fx(min, 1)}kg以上にしてください。それより軽いと、やせすぎ（BMI 18.5未満）になります。`; }
+  return { p, now, err };
+}
+function preview() {
+  const { p, now, err } = readProfile(), box = $('#plan');
+  $('#p-prow').hidden = p.sex !== 'f';
+  $('#p-err').textContent = err === 'empty' ? '' : err;
+  if (err) { box.innerHTML = err === 'empty' ? '' : '<p>入力内容を確認してください。</p>'; return; }
+  const e = energy(p, now, today());
+  const when = e.days ? new Date(Date.now() + e.days * 864e5) : null;
+  const low = p.cut && (e.thin ? '今の体重がやせの範囲（BMI 18.5以下）なので、下げずに表示しています。' : e.floored ? `ふだんの推奨${f0(e.usual)}kcalから下げ、下限の${f0(CUT_MIN)}kcalで止めています。` : `ふだんの推奨${f0(e.usual)}kcalから${p.cut}kcal下げています。${e.kcal < e.bmr ? `基礎代謝より${f0(e.bmr - e.kcal)}kcal少ない量です。体調が悪いときは下げ幅を小さくしてください。` : ''}`);
+  const say = p.cut ? `${low}${when ? `${when.getFullYear()}年${when.getMonth() + 1}月ごろに${fx(p.goal, 1)}kgになる計算です。` : ''}`
+    : e.floored && e.pace < .05 ? '基礎代謝を下回るため、食事だけでの減量はすすめません。活動量を増やすのがおすすめです。'
+    : when ? `${when.getFullYear()}年${when.getMonth() + 1}月ごろに${fx(p.goal, 1)}kgになる計算です。${e.floored ? `基礎代謝を下回らないよう、ペースは月${fx(e.pace, 1)}kgに抑えています。` : ''}`
+    : Math.abs(e.gap) <= .05 ? '目標体重に届いているので、維持するカロリーです。' : p.pace ? '今の体重を保つカロリーです。' : '今の体重を保つカロリーです。';
+  box.innerHTML = `<p style="margin-top:8px;font-weight:700">1日の目標</p><p class="num" style="font-size:clamp(48px,13vw,76px);line-height:1.05">${f0(e.kcal)}<span style="font-size:.36em"> kcal</span></p><p style="font-weight:500">${say}</p>
+    <p class="facts" style="margin-top:8px"><span>体重を保つ量 ${f0(e.tdee)}kcal</span><span>基礎代謝 ${f0(e.bmr)}kcal</span><span>BMI ${fx(e.bmi, 1)}</span><span>標準体重 ${fx(e.ideal, 1)}kg</span></p>`;
+}
+
+// ---------- 健康診断 ----------
+const showTest = (t, v) => typeof v === 'number' ? fx(v, t[3]) : esc(v);
+
+function healthView() {
+  const xs = [...checks.values()].sort((a, b) => a.d < b.d ? 1 : -1), sex = profile.sex;
+  if (check) return healthForm();
+  const add = '<button type="button" class="pri" data-do="newcheck">結果を登録</button>';
+  if (!xs.length) return `<section class="band">${bodyTabs('health')}<h1>健康診断の結果を残しましょう</h1><p style="margin:6px 0 14px">年に1度の結果を登録すると、基準との比較と、前の年からの変化が見られます。</p>${add}</section><div class="wrap"><p class="empty">わかる項目だけで登録できます。過去の結果も、受けた日を選べば入れられます。</p></div>`;
+  const last = xs[0], of = (x, t) => testLevel(t, testValue(t, x.x || {}), sex);
+  const bad = ALLTESTS.map(t => [t, of(last, t)]).filter(a => a[1] === 'warn' || a[1] === 'alert').sort((a, b) => (a[1] === 'warn') - (b[1] === 'warn'));
+  const rows = TESTS.map(([g, ts]) => {
+    const use = ts.filter(t => xs.some(x => testValue(t, x.x || {}) != null));
+    return use.length ? `<tr class="g"><th scope="rowgroup" colspan="${xs.length + 1}">${g}</th></tr>` + use.map(t => `<tr><th scope="row">${t[1]}<small>${[t[2] in PICKS ? '' : t[2], testRange(t, sex) && '基準 ' + testRange(t, sex)].filter(Boolean).join('　')}</small></th>${xs.map(x => {
+      const v = testValue(t, x.x || {}), l = of(x, t);
+      return v == null ? '<td class="sub">—</td>' : `<td><b class="num">${showTest(t, v)}</b>${l ? `<small class="lv-${l}">${LEVEL[l]}</small>` : ''}</td>`;
+    }).join('')}</tr>`).join('') : '';
+  }).join('');
+  return `<section class="band">${bodyTabs('health')}<h1>${last.d.slice(0, 4)}年の健診${bad.length ? '' : ALLTESTS.some(t => of(last, t)) ? 'は' : ''}${bad.length ? `、気をつけたい項目が${bad.length}個` : ALLTESTS.some(t => of(last, t)) ? 'すべて基準内でした' : 'を登録済み'}</h1>
+    <p class="facts" style="margin:6px 0 14px"><span>受けた日 ${dateY(last.d)}</span>${last.grade ? `<span>総合判定 ${esc(last.grade)}</span>` : ''}</p>${add}</section>
+  <div class="wrap">${bad.length ? `<section class="sect"><h2>気をつけたい項目</h2><ul class="items">${bad.map(([t, l]) => `<li><span class="it"><b>${t[1]}</b><span class="num">${showTest(t, testValue(t, last.x))}<small> ${t[2] in PICKS ? '' : t[2]}</small></span><small>${testRange(t, sex) ? `基準は${testRange(t, sex)}` : '結果の紙の説明を確認してください'}　<span class="lv-${l}">${LEVEL[l]}</span></small></span></li>`).join('')}</ul></section>` : ''}
+  <section class="sect"><h2>年ごとの比較</h2><div class="tbl" tabindex="0" role="region" aria-label="年ごとの比較"><table><thead><tr><th scope="col">項目</th>${xs.map(x => `<th scope="col"><span class="num">${x.d.slice(0, 4)}</span><small>${+x.d.slice(5, 7)}/${+x.d.slice(8)}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="sub" style="margin-top:12px">「注意」「受診の目安」は公的な基準との比較で、診断ではありません。結果の紙に書かれた判定と医師の説明を優先してください。</p></section>
+  <section class="sect"><h2>登録した結果</h2><ul class="items">${xs.map(x => `<li><div style="flex:1;padding:12px 0"><b>${dateY(x.d)}</b>${[x.place, x.note].filter(Boolean).map(s => `<small style="display:block;white-space:pre-wrap;overflow-wrap:anywhere">${esc(s)}</small>`).join('')}</div><button type="button" class="link" data-do="editcheck" data-id="${x.d}" aria-label="${dateY(x.d)}の結果を編集">編集</button><button type="button" class="link" data-do="delcheck" data-id="${x.d}" aria-label="${dateY(x.d)}の結果を削除">削除</button></li>`).join('')}</ul></section></div>`;
+}
+const dateY = d => `${+d.slice(0, 4)}年${+d.slice(5, 7)}月${+d.slice(8)}日`;
+
+function healthForm() {
+  const r = checks.get(check.id) || {}, x = r.x || (check.id ? {} : { height: profile.height });
+  const field = t => t[0] === 'bmi' ? '' : t[2] in PICKS
+    ? `<label>${t[1]}<select id="k-${t[0]}"><option value="">未入力</option>${PICKS[t[2]].map(o => `<option ${x[t[0]] === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>`
+    : `<label>${t[1]}${t[2] ? `<small> ${t[2]}</small>` : ''}<input id="k-${t[0]}" inputmode="decimal" autocomplete="off" value="${x[t[0]] ?? ''}"></label>`;
+  return `<section class="band"><h1>${check.id ? '健診の結果を編集' : '健診の結果を登録'}</h1><p>結果の紙を見ながら、わかる項目だけ入れてください。空欄のままで構いません。</p></section>
+  <div class="wrap"><form data-form="check"><section class="sect"><div class="grid2"><label>受けた日<input id="k-d" type="date" max="${today()}" value="${r.d || today()}" required></label>
+    <label>総合判定<input id="k-grade" autocomplete="off" maxlength="30" placeholder="例：B、要経過観察" value="${esc(r.grade || '')}"></label><label class="full">受けた場所<input id="k-place" autocomplete="off" maxlength="60" value="${esc(r.place || '')}"></label></div></section>
+    ${TESTS.map(([g, ts]) => `<section class="sect"><h2>${g}</h2>${g === '血液' ? '<p class="sub">白血球が6200、血小板が250（×10³）のような書き方でも、単位をそろえて保存します。</p>' : ''}<div class="grid2">${ts.map(field).join('')}</div></section>`).join('')}
+    <section class="sect"><h2>メモ</h2><textarea id="k-note" rows="4" maxlength="2000" aria-label="メモ" placeholder="所見、医師に言われたこと、ほかの検査の値など">${esc(r.note || '')}</textarea></section>
+    <p id="k-err" class="err" role="alert"></p>
+    <div class="row" style="margin-top:16px"><button type="button" class="sec" data-do="closecheck" style="flex:1">やめる</button><button class="pri" style="flex:2">${check.id ? '変更を保存' : '登録'}</button></div></form></div>`;
+}
+// 入力欄を読む。err があれば保存しない。
+function readCheck() {
+  const x = {}, val = id => $('#k-' + id).value.trim(); let n = 0;
+  for (const t of ALLTESTS) {
+    if (t[0] === 'bmi') continue;
+    const s = val(t[0]);
+    if (!s) { x[t[0]] = null; continue; }
+    if (t[2] in PICKS) x[t[0]] = s;
+    else {
+      let v = numIn(s);
+      if (t[0] === 'wbc' && v > 100) v /= 1000;
+      if (t[0] === 'plt' && v > 100) v /= v > 5000 ? 10000 : 10;
+      if (v == null || v < t[4][0] || v > t[4][1]) return { err: `${t[1]}の値を確認してください（${t[4][0]}〜${t[4][1]}${t[2]}）。`, at: t[0] };
+      x[t[0]] = +v.toFixed(2);
+    }
+    if (t[0] !== 'height') n++;
+  }
+  const d = val('d');
+  if (!d || d > today()) return { err: '受けた日を今日までの日付で入力してください。', at: 'd' };
+  if (d !== check.id && checks.has(d)) return { err: 'その日の結果はもう登録されています。一覧の「編集」から直してください。', at: 'd' };
+  if (!n && !val('note') && !val('grade')) return { err: '検査の値を1つ以上入力してください。', at: 'weight' };
+  return { rec: { d, x, grade: val('grade'), place: val('place'), note: val('note'), t: Date.now() } };
+}
+
+// ---------- 食事の追加 ----------
+const dlg = $('#add'), small = $('#small');
+let hits = [], picked = null;
+function openAdd(meal, forSet) {
+  sheet = { forSet, tab: 'find', meal, cat: '', q: '', max: 40, scope: '', shop: '' };
+  dlg.innerHTML = `<div class="dh"><div class="row"><h2>${forSet ? 'セットに入れるものを選ぶ' : '食べたものを追加'}</h2><button type="button" class="close" data-do="close">閉じる</button></div>
+    <div class="chips" role="group" aria-label="どの食事か" id="a-meals"></div></div>
+    <div class="db"><div class="chips" role="group" aria-label="入力方法" id="a-tabs"></div><div id="a-body"></div></div>`;
+  drawAdd(); dlg.showModal(); needFoods();
+}
+function drawAdd() {
+  $('#a-meals').innerHTML = sheet.forSet ? `<span class="sub">いま${build.items.length}品・${f0(total(build.items)[0])}kcal</span>` : MEALS.map((m, i) => `<button type="button" data-do="meal" data-i="${i}" aria-pressed="${sheet.meal === i}">${m}</button>`).join('');
+  $('#a-tabs').innerHTML = [['find', 'さがす'], ['mine', 'マイセット'], ['hand', '数値で入力']].map(([k, t]) => `<button type="button" data-do="tab" data-id="${k}" aria-pressed="${sheet.tab === k}">${t}</button>`).join('');
+  const b = $('#a-body');
+  if (sheet.tab === 'find') {
+    b.innerHTML = `<input id="a-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="例：親子丼、ファミチキ、サイゼ ドリア" aria-label="食品・メニューを検索" value="${esc(sheet.q)}"><div class="chips" id="a-cats"></div><div class="chips" id="a-shops" role="group" aria-label="店・メーカー"></div><ul class="items" id="a-list"></ul>`;
+    drawHits();
+  } else if (sheet.tab === 'mine') { b.innerHTML = '<ul class="items" id="a-list"></ul>'; drawHits(); }
+  else b.innerHTML = handForm();
+}
+function handForm(x) {
+  const f = [[0, 'エネルギー（kcal）', 1], [1, 'たんぱく質（g）'], [2, '脂質（g）'], [3, '炭水化物（g）'], [6, '食塩相当量（g）'], [5, '食物繊維（g）'], [8, 'カルシウム（mg）'], [9, '鉄（mg）']];
+  return `<form class="grid" data-form="hand" data-id="${x?.id || ''}" style="margin-top:10px"><p class="sub full">パッケージの栄養成分表示から入力できます。空欄の栄養素は0として計算します。</p>
+    <label class="full">名前<input id="h-n" autocomplete="off" maxlength="60" value="${esc(x?.n)}" required></label><label class="full">量の呼び方<input id="h-u" autocomplete="off" maxlength="20" value="${esc(x?.u || '1食')}" required></label>
+    ${f.map(([i, t, r]) => `<label>${t}<input id="h-${i}" data-n="${i}" inputmode="decimal" autocomplete="off" value="${x ? +(x.v[i] || 0).toFixed(2) : ''}" ${r ? 'required' : ''}></label>`).join('')}
+    ${x || sheet.forSet ? '' : '<label class="full" style="display:flex;align-items:center;gap:10px;font-weight:500"><input id="h-keep" type="checkbox" checked style="width:24px;min-height:24px;margin:0">マイセットにも登録する</label>'}
+    <button class="pri full">${x ? '変更を保存' : '追加'}</button></form>`;
+}
+function history(meal = sheet.meal) {
+  const m = new Map();
+  for (const [d, day] of days) for (const x of Object.values(day.items || {})) if (x?.v) {
+    const key = x.k || x.n, o = m.get(key) || { n: x.n, u: x.u, v: x.v, k: x.k, q: x.q, t: 0, s: 0 };
+    if (x.t > o.t) Object.assign(o, { q: x.q, t: x.t, v: x.v });
+    o.s += (x.m === meal ? 3 : 1) * (d > shift(today(), -14) ? 2 : 1); m.set(key, o);
+  }
+  return [...m.values()].sort((a, b) => b.s - a.s || b.t - a.t);
+}
+const myList = () => {
+  const used = {};
+  for (const day of days.values()) for (const x of new Set(Object.values(day.items || {}).filter(Boolean).map(x => x.s || (x.k?.startsWith('c:') ? x.k.slice(2) : null)))) if (x) used[x] = (used[x] || 0) + 1;
+  return [...mine].map(([id, x]) => ({ id, n: x.n, u: x.u, v: x.v, q: 1, k: 'c:' + id, t: x.t, items: x.items, recipe: x.recipe, own: true, used: used[id] || 0 })).sort((a, b) => b.used - a.used || b.t - a.t);
+};
+const setRec = (n, xs) => ({ n, u: '1食', v: total(xs).map(a => +a.toFixed(3)), items: xs.map(x => ({ n: x.n, u: x.u, q: x.q, v: x.v, k: x.k || 'h:' + x.n })), t: Date.now() });
+// 中身のあるセットは1品ずつに分ける。記録したあとで量を直せるように。
+const spread = (x, q = 1) => x.items?.length ? x.items.map(a => ({ ...a, q: a.q * q, s: x.id })) : [{ ...x, q }];
+const KINDS = ['コンビニ', 'お菓子', 'ファミレス', '外食チェーン'];
+// brands.json の1店分を検索用の形にする。公表されていない栄養素は miss に入れ、値は0。
+const ALIAS = [[/おむすび|^手巻 |^直巻 |^味付/, 'おにぎり'], [/おにぎり/, 'おむすび'], [/鮭|しゃけ/, '鮭 さけ しゃけ'], [/唐揚げ|から揚げ|からアゲ/, 'からあげ'], [/牛めし/, '牛丼'], [/ポテトチップス/, 'ぽてち'], [/ゆで卵|ゆでたまご/, 'ゆで卵 ゆでたまご']];
+function brandItems({ n: shop, k: cat, a, i }) {
+  return i.map(([name, u, ...r]) => {
+    const v = zero(), miss = []; [0, 1, 2, 3, 6].forEach((k, j) => { r[j] == null ? miss.push(k) : v[k] = r[j]; });
+    return { n: `${shop} ${name}`, name, shop, cat, u, q: 1, v, miss, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
+  });
+}
+function drawHits() {
+  const list = $('#a-list'); if (!list) return;
+  let note = '';
+  if (sheet.tab === 'mine') { hits = myList(); note = 'まだありません。「マイセット」のページで登録できます。'; }
+  else {
+    const q = norm(sheet.q.trim()), chip = (act, k, t, on) => `<button type="button" data-do="${act}" data-id="${esc(k)}" aria-pressed="${on}">${esc(t)}</button>`;
+    let shops = [];
+    if (q) {
+      const ok = searcher(sheet.q), rank = x => x.s.startsWith(q) ? 0 : x.s.includes(q) ? 1 : 2;
+      const own = [...myList().filter(x => ok(norm(x.n))), ...menus.filter(x => ok(x.s)).sort((a, b) => (a.cat === '調味料') - (b.cat === '調味料') || rank(a) - rank(b))];
+      const shop = brands.filter(x => ok(x.s)).sort((a, b) => rank(a) - rank(b)), raw = findFoods(sheet.q);
+      const kinds = KINDS.filter(k => shop.some(x => x.cat === k));
+      if (sheet.scope && sheet.scope !== '食品' && !kinds.includes(sheet.scope)) sheet.scope = '';
+      hits = sheet.scope === '食品' ? [...own, ...raw] : sheet.scope ? shop.filter(x => x.cat === sheet.scope) : [...own, ...shop, ...raw];
+      $('#a-cats').innerHTML = kinds.length ? [['', 'すべて'], ['食品', '食品・メニュー'], ...kinds.map(k => [k, k])].map(([k, t]) => chip('scope', k, t, sheet.scope === k)).join('') : '';
+      note = '見つかりません。別の言い方で探すか、下のボタンから登録できます。';
+    } else {
+      $('#a-cats').innerHTML = [['', 'よく食べる'], ...[...KINDS, ...new Set(menus.map(m => m.cat))].map(c => [c, c])].map(([k, t]) => chip('cat', k, t, sheet.cat === k)).join('');
+      if (KINDS.includes(sheet.cat)) {
+        const all = brands.filter(x => x.cat === sheet.cat);
+        shops = [...new Set(all.map(x => x.shop))];
+        hits = sheet.shop ? all.filter(x => x.shop === sheet.shop) : all;
+      } else if (sheet.cat) hits = menus.filter(m => m.cat === sheet.cat);
+      else { hits = history(); note = 'よく食べるものがここに並びます。上の欄で検索するか、分類から選んでください。'; }
+    }
+    const bar = $('#a-shops'), left = bar.scrollLeft;
+    bar.hidden = !shops.length;
+    bar.innerHTML = shops.length ? [['', 'すべて'], ...shops.map(k => [k, k])].map(([k, t]) => chip('shop', k, t, sheet.shop === k)).join('') : '';
+    bar.scrollLeft = left;
+  }
+  const grid = sheet.tab === 'find' && !sheet.q.trim() && !sheet.cat, to = sheet.forSet ? 'セット' : MEALS[sheet.meal];
+  list.className = 'items foods' + (grid ? ' tiles' : '');
+  list.innerHTML = hits.slice(0, sheet.max).map((x, i) => {
+    const f = foodIcon(x), sub = x.items ? esc(x.items.map(a => a.n).join('、')) : x.u === 'g' ? (grid ? amount(x) : '100gあたり') : (x.shop ? esc(x.shop) + '　' : '') + amount(x) + (x.miss?.includes(1) ? '　カロリーのみ' : '');
+    return `<li${grid ? ` style="--t:${f[1]}"` : ''}><button type="button" class="it" data-do="pick" data-i="${i}">${iconSvg(f)}<b>${esc(x.name || x.n)}</b><span class="ln"><small>${sub}</small><span class="num">${f0(x.v[0] * (x.u === 'g' && !grid ? 1 : x.q))}<small> kcal</small></span></span></button><button type="button" class="plus" data-do="quick" data-i="${i}" aria-label="${esc(x.name || x.n)}を${to}に追加"></button></li>`;
+  }).join('')
+    + (hits.length > sheet.max ? '<li><button type="button" class="link" data-do="more">さらに表示</button></li>' : '') || `<li class="empty">${note}</li>`;
+  if (sheet.tab === 'find' && sheet.q.trim()) list.insertAdjacentHTML('beforeend', '<li><button type="button" class="link" data-do="torecipe">自分の料理をレシピから計算する</button></li>');
+}
+function openAmount(x, id) {
+  const b = brands.byKey.get(x.k);
+  picked = { ...x, id, s: x.s || (x.items && x.id), day: date }; const g = x.u === 'g', val = g ? Math.round(x.q * 100) : x.q;
+  small.innerHTML = `<form data-form="amount"><h2>${esc(x.n)}</h2><p class="sub">${g ? '食べる部分の重さ（g）' : `${esc(x.u)} を 1 とした量`}</p>${b ? `<p class="sub">${b.est ? '公開データをまとめた値です。' : '店やメーカーの公表値です。'}${b.miss.length ? `${b.miss.map(i => NUT[i][0]).join('・')}は不明なので0で計算します。` : ''}</p>` : ''}
+    <div class="qty"><button type="button" data-do="step" data-i="-1" aria-label="減らす">−</button><input id="q" inputmode="decimal" autocomplete="off" aria-label="${g ? 'グラム' : '量'}" value="${val}"><button type="button" data-do="step" data-i="1" aria-label="増やす">＋</button></div>
+    <div class="chips">${(g ? [30, 50, 80, 100, 150, 200] : [.5, .75, 1, 1.5, 2, 3]).map(n => `<button type="button" data-do="q" data-i="${n}">${g ? n + 'g' : n === .5 ? '半分' : '×' + n}</button>`).join('')}</div>
+    ${id && !x.inSet ? `<label style="margin-top:8px">食事<select id="q-meal">${MEALS.map((m, i) => `<option value="${i}" ${i === x.m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>` : ''}
+    <div class="pv" id="pv"></div><div class="row"><button type="button" class="sec" data-do="close" style="flex:1">やめる</button><button class="pri" style="flex:2">${id != null ? '変更を保存' : sheet.forSet ? 'セットに入れる' : `${MEALS[sheet.meal]}に追加`}</button></div></form>`;
+  showAmount(); small.showModal();
+}
+const qNow = () => { const n = numIn($('#q').value); return n > 0 ? (picked.u === 'g' ? n / 100 : n) : null; };
+function showAmount() {
+  const q = qNow(), v = addv(zero(), picked.v, q || 0), miss = brands.byKey.get(picked.k)?.miss || [];
+  $('#pv').innerHTML = `<strong>${f0(v[0])} kcal</strong>` + [1, 2, 3, 6].map(i => `<span>${NUT[i][0]} ${miss.includes(i) ? '不明' : fx(v[i], 1) + 'g'}</span>`).join('');
+}
+
+// ---------- 操作 ----------
+const doing = {
+  open: b => openAdd(+b.dataset.i),
+  close: b => b.closest('dialog').close(),
+  move: b => { const d = shift(date, +b.dataset.i); if (d <= today()) go(d); },
+  today: () => go(today()),
+  goday: b => { go(b.dataset.id); location.hash = 'day'; },
+  meal: b => { sheet.meal = +b.dataset.i; drawAdd(); },
+  tab: b => { sheet.tab = b.dataset.id; sheet.max = 40; drawAdd(); },
+  cat: b => { sheet.cat = b.dataset.id; sheet.shop = ''; sheet.scope = ''; sheet.q = ''; sheet.max = 40; $('#a-q').value = ''; const x = $('#a-cats').scrollLeft; drawHits(); $('#a-cats').scrollLeft = x; },
+  shop: b => { sheet.shop = b.dataset.id; sheet.max = 40; drawHits(); },
+  scope: b => { sheet.scope = b.dataset.id; sheet.max = 40; drawHits(); },
+  more: () => { sheet.max += 60; drawHits(); },
+  // ＋は、前回と同じ量（はじめてなら1つ分か100g）ですぐ追加する。
+  quick: b => once(b, async () => {
+    const x = hits[+b.dataset.i], q = x.q || 1;
+    if (sheet.forSet) { build.items.push(...spread(x, q).map(({ n, u, q, v, k }) => ({ n, u, q, v, k }))); drawAdd(); toast(`${x.n}をセットに入れました`); }
+    else await addItems(spread(x, q), sheet.meal, date, `${x.name || x.n}（${amount({ ...x, q })}）を${MEALS[sheet.meal]}に追加しました`);
+  }),
+  pick: b => { const x = hits[+b.dataset.i]; openAmount(x); },
+  step: b => { const g = picked.u === 'g', el = $('#q'), s = g ? 10 : .25; el.value = Math.max(s, +((numIn(el.value) || 0) + s * b.dataset.i).toFixed(2)); showAmount(); },
+  q: b => { $('#q').value = b.dataset.i; showAmount(); },
+  edit: b => { sheet.forSet = false; const x = days.get(date).items[b.dataset.id]; openAmount(x, b.dataset.id); },
+  del: b => { const id = b.dataset.id, d = date, x = days.get(d).items[id]; save(() => patchDay(d, { items: { [id]: null } }), `${x.n}を削除しました`, () => save(() => patchDay(d, { items: { [id]: x } }))); },
+  delx: b => { const id = b.dataset.id, d = date, x = days.get(d).ex[id]; save(() => patchDay(d, { ex: { [id]: null } }), `${x.n}を削除しました`, () => save(() => patchDay(d, { ex: { [id]: x } }))); },
+  copy: b => {
+    const m = +b.dataset.i, d = [...days.keys()].filter(k => k < date).sort().reverse().find(k => itemsOf(k).some(x => x.m === m));
+    if (!d) return toast(`前の${MEALS[m]}の記録がありません`);
+    const xs = itemsOf(d).filter(x => x.m === m); addItems(xs, m, date, `${jp(d)}の${MEALS[m]}から${xs.length}品を追加しました`);
+  },
+  set: b => {
+    const m = +b.dataset.i;
+    small.innerHTML = `<form data-form="set" data-id="${m}" class="grid"><h2 class="full">${MEALS[m]}をセットで保存</h2><p class="sub full">次から「マイセット」で、まとめて1回で追加できます。</p><label class="full">名前<input id="s-n" autocomplete="off" maxlength="60" value="いつもの${MEALS[m]}" required></label><button type="button" class="sec" data-do="close">やめる</button><button class="pri">保存</button></form>`;
+    small.showModal();
+  },
+  sport: () => {
+    small.innerHTML = `<form data-form="sport" class="grid"><h2 class="full">運動を追加</h2><label class="full">種類<select id="x-k">${SPORTS.map((s, i) => `<option value="${i}">${s[0]}</option>`).join('')}</select></label><label class="full">時間（分）<input id="x-min" inputmode="numeric" autocomplete="off" value="30" required></label><p id="x-pv" class="full num" style="font-size:26px"></p><button type="button" class="sec" data-do="close">やめる</button><button class="pri">追加</button></form>`;
+    sportPv(); small.showModal();
+  },
+  myedit: b => { small.innerHTML = '<h2>登録した食品を編集</h2>' + handForm({ id: b.dataset.id, ...mine.get(b.dataset.id) }); small.showModal(); },
+  mydel: b => { const id = b.dataset.id, x = mine.get(id); save(() => store.remove('foods', id), `${x.n}を削除しました`, () => save(() => store.patch('foods', id, x))); },
+  setmeal: b => { setMeal = +b.dataset.i; render(); },
+  addset: b => { const id = b.dataset.id, x = myList().find(a => a.id === id), m = setMeal ?? guessMeal(); return once(b, () => addItems(spread(x), m, date, `${x.n}を${MEALS[m]}に追加しました`)); },
+  again: b => { const m = setMeal ?? guessMeal(), x = history(m).find(a => (a.k || a.n) === b.dataset.id); return once(b, () => addItems([x], m, date, `${x.n}を${MEALS[m]}に追加しました`)); },
+  newset: () => { build = { id: null, n: '', items: [] }; delete draft['b-n']; render(); scrollTo(0, 0); },
+  editset: b => { const x = mine.get(b.dataset.id); build = { id: b.dataset.id, n: x.n, items: x.items.map(a => ({ ...a })) }; delete draft['b-n']; render(); scrollTo(0, 0); },
+  buildadd: () => openAdd(0, true),
+  buildedit: b => { sheet.forSet = true; openAmount({ ...build.items[+b.dataset.i], inSet: true }, +b.dataset.i); },
+  builddel: b => { build.items.splice(+b.dataset.i, 1); render(); },
+  newrecipe: () => { if (build) build.n = draft['b-n'] ?? build.n; recipe = newRecipe(); render(); scrollTo(0, 0); },
+  torecipe: () => { if (build) build.n = draft['b-n'] ?? build.n; else setMeal = sheet.meal; recipe = newRecipe(sheet.q.trim()); dlg.close(); if (location.hash === '#sets') render(); else location.hash = 'sets'; scrollTo(0, 0); },
+  editrecipe: b => { const x = mine.get(b.dataset.id); recipe = { ...newRecipe(x.n), ...JSON.parse(x.recipe), id: b.dataset.id, n: x.n }; render(); scrollTo(0, 0); },
+  recipecancel: () => { recipe = null; render(); scrollTo(0, 0); },
+  swap: b => {
+    swapping = b.dataset.id;
+    small.innerHTML = `<div class="row"><h2>${esc(b.dataset.n)}の食品を選ぶ</h2><button type="button" class="close" data-do="close">閉じる</button></div><input id="sw-q" type="search" autocomplete="off" aria-label="食品を検索" value="${esc(b.dataset.n.replace(/\(.*/, ''))}"><ul class="items" id="sw-list"></ul>`;
+    drawSwap(); small.showModal();
+  },
+  swapto: b => { recipe.fix[swapping] = +b.dataset.i; small.close(); drawRecipe(); },
+  buildcancel: () => { build = null; delete draft['b-n']; render(); scrollTo(0, 0); },
+  range: b => { range = +b.dataset.i; render(); },
+  gsync: b => once(b, async () => { try { store.info().state === 'login' ? await store.login() : await store.sync(true); toast('同期しました'); } catch (e) { loginError(e); } showSync(); }),
+  glogout: b => once(b, async () => { try { await store.logout(); location.reload(); } catch (e) { loginError(e); } }),
+  pdflist: () => openPdfList(),
+  pdf: b => once(b, () => savePdf(b.dataset.id, b.dataset.to)),
+  body: () => { body = body === 'w' ? 'f' : 'w'; render(); },
+  span: b => { span = +b.dataset.i; render(); },
+  pickw: b => { go(b.dataset.id); $('#w-kg').focus(); },
+  delw: b => { const d = b.dataset.id, x = weights[d.slice(0, 4)][d]; save(() => saveWeight(d, null), `${jp(d)}の体重を削除しました`, () => save(() => saveWeight(d, x))); },
+  newcheck: () => { clearCheck(); check = { id: null }; render(); scrollTo(0, 0); },
+  editcheck: b => { clearCheck(); check = { id: b.dataset.id }; render(); scrollTo(0, 0); },
+  closecheck: () => { clearCheck(); render(); scrollTo(0, 0); },
+  delcheck: b => { const id = b.dataset.id, x = checks.get(id); save(() => store.remove('checks', id), `${dateY(id)}の結果を削除しました`, () => save(() => store.patch('checks', id, x))); },
+  export: async () => {
+    await save(async () => {
+      const [me, ds, ws, fs, cs] = await Promise.all(['me', 'days', 'weights', 'foods', 'checks'].map(c => store.all(c)));
+      $('#dump').value = JSON.stringify({ app: 'meal-log', v: 1, me, days: ds, weights: ws, foods: fs, checks: cs });
+    }, '全記録を取り出しました');
+  },
+  copyall: async () => { const t = $('#dump'); if (!t.value) return toast('先に「全記録を取り出す」を押してください'); try { await navigator.clipboard.writeText(t.value); toast('コピーしました'); } catch { t.focus(); t.select(); toast('選択したので、手動でコピーしてください'); } },
+  import: async () => {
+    let j; try { j = JSON.parse($('#dump').value); if (j.app !== 'meal-log') throw 0; } catch { return toast('このアプリのバックアップではないようです'); }
+    document.activeElement.blur();
+    await save(async () => { for (const c of ['foods', 'weights', 'checks', 'days', 'me']) for (const r of j[c] || []) await store.patch(c, r.id, r.data); }, '記録を戻しました');
+  }
+};
+const clearCheck = () => { check = null; for (const k in draft) if (k.startsWith('k-')) delete draft[k]; };
+const once = async (b, job) => { b.disabled = true; try { await job(); } finally { b.disabled = false; } };
+const sportPv = () => { const s = SPORTS[+$('#x-k').value], n = numIn($('#x-min').value) || 0; $('#x-pv').textContent = `約${f0(burn(s[1], n, weightOn(date)))}kcal`; return s; };
+function go(d) {
+  date = d; delete draft['w-kg']; delete draft['w-fat'];
+  if (d < oldest && !watched.has(d) && watched.size < 40) { watched.add(d); store.watchDoc('days', d, r => { days.set(r.id, r.data); render(); }, lost); }
+  document.activeElement?.blur?.(); render();
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (!b) return; if (view.contains(b)) document.activeElement?.blur?.(); doing[b.dataset.do](b); });
+let readTimer;
+document.addEventListener('input', e => {
+  const id = e.target.id;
+  if (id === 'a-q') { sheet.q = e.target.value; if (!sheet.q.trim()) sheet.scope = ''; sheet.max = 40; drawHits(); }
+  else if (id === 'q') showAmount();
+  else if (id.startsWith('x-')) sportPv();
+  else if (id === 'sw-q') drawSwap();
+  else if (e.target.dataset.g) { const n = numIn(e.target.value); if (n >= 0 && n !== null) recipe.grams[e.target.dataset.g] = n; else delete recipe.grams[e.target.dataset.g]; drawRecipe(false); }
+  else if (id === 'r-n') recipe.n = e.target.value;
+  else if (id === 'r-text') { recipe.text = e.target.value; clearTimeout(readTimer); readTimer = setTimeout(drawRecipe, 250); }
+  else if (id === 'r-serves') { const n = numIn(e.target.value); recipe.serves = n > 0 ? n : null; drawRecipe(false); }
+  else if (view.contains(e.target) && !['jump', 'dump'].includes(id)) { draft[id] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (id.startsWith('p-')) preview(); }
+});
+document.addEventListener('change', e => { if (e.target.dataset.g) setTimeout(() => { if (!document.activeElement?.dataset?.g) drawRecipe(); }, 300); if (e.target.id === 'jump' && e.target.value && e.target.value <= today()) go(e.target.value); });
+document.addEventListener('focusin', e => { if (e.target.matches('input[inputmode]')) e.target.select(); });
+view.addEventListener('focusout', () => setTimeout(() => { if (pending) render(); }, 300));
+[dlg, small].forEach(d => { let out = false; const off = e => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  d.addEventListener('pointerdown', e => { out = off(e); }); d.addEventListener('click', e => { if (out && off(e)) d.close(); }); d.addEventListener('close', () => { toastHost().append(toastBox); if (d === dlg) render(); }); });
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, kind = f.dataset.form, btn = $('.pri', f);
+  btn.disabled = true;
+  try {
+    if (kind === 'amount') {
+      const q = qNow(); if (!q || q > 100) return toast('量を数字で入力してください');
+      const { inSet, day, ...x } = picked;
+      if (sheet.forSet) {
+        if (inSet) { build.items[x.id].q = q; small.close(); render(); return; }
+        build.items.push(...spread(x, q).map(({ n, u, q, v, k }) => ({ n, u, q, v, k })));
+        small.close(); drawAdd(); toast(`${x.n}をセットに入れました`); return;
+      }
+      if (x.id) { const m = +$('#q-meal').value; if (await save(() => patchDay(day, { items: { [x.id]: { q, m } } }), '変更しました')) small.close(); }
+      else if (await addItems(spread({ ...x, id: x.s }, q), sheet.meal, day, `${x.n}を追加しました`)) { small.close(); drawHits(); }
+    } else if (kind === 'hand') {
+      const id = f.dataset.id, v = id ? [...mine.get(id).v] : zero(); let bad = false;
+      f.querySelectorAll('[data-n]').forEach(i => { const n = i.value.trim() ? numIn(i.value) : 0; if (n == null || n < 0) bad = true; v[+i.dataset.n] = n; });
+      if (bad) return toast('栄養素は0以上の数字で入力してください');
+      const rec = { n: $('#h-n', f).value.trim(), u: $('#h-u', f).value.trim(), v, t: Date.now() };
+      if (!rec.n) return toast('名前を入力してください');
+      if (id) { if (await save(() => store.patch('foods', id, rec), '変更しました')) { small.close(); } return; }
+      if (sheet.forSet) { build.items.push({ ...rec, q: 1, k: 'h:' + rec.n }); f.reset(); drawAdd(); toast(`${rec.n}をセットに入れました`); return; }
+      const nid = uid(), keep = $('#h-keep').checked;
+      if (await addItems([{ ...rec, q: 1, k: keep ? 'c:' + nid : 'h:' + rec.n }], sheet.meal, date, `${rec.n}を追加しました`)) { if (keep) await save(() => store.patch('foods', nid, rec)); f.reset(); }
+    } else if (kind === 'recipe') {
+      if (!foods.length) { needFoods(); return toast('食品データを読み込んでいます。少し待ってから押してください'); }
+      if (!recipe.n.trim()) return toast('料理の名前を入力してください');
+      const n = recipe.n.trim(), c = cook(), id = recipe.id || uid();
+      
+      if (!c.done) return toast('材料と分量を入力してください');
+      if (c.open) return toast(`計算に入っていない材料が${c.open}つあります。食品かグラム数を入れるか、その行を消してください`);
+      document.activeElement.blur();
+      const { text, serves, fix, grams } = recipe, v = c.one.map(a => +a.toFixed(3));
+      if (await save(() => store.patch('foods', id, { n, u: '1人分', v, recipe: JSON.stringify({ text, serves: serves || c.serves, fix, grams }), t: Date.now() }), `${n}を${recipe.id ? '変更' : '登録'}しました`)) {
+        if (build && !recipe.id) build.items.push({ n, u: '1人分', q: 1, v, k: 'c:' + id });
+        recipe = null; render(); scrollTo(0, 0);
+      }
+    } else if (kind === 'build') {
+      const n = $('#b-n').value.trim(), id = build.id || uid();
+      if (!n) return toast('セットの名前を入力してください');
+      if (!build.items.length) return toast('中身を1品以上選んでください');
+      document.activeElement.blur();
+      if (await save(() => store.patch('foods', id, setRec(n, build.items)), `${n}を${build.id ? '変更' : '登録'}しました`)) { build = null; delete draft['b-n']; render(); scrollTo(0, 0); }
+    } else if (kind === 'set') {
+      const xs = itemsOf(date).filter(x => x.m === +f.dataset.id), n = $('#s-n').value.trim();
+      if (n && await save(() => store.patch('foods', uid(), setRec(n, xs)), `${n}をマイセットに登録しました`)) small.close();
+    } else if (kind === 'sport') {
+      const min = numIn($('#x-min').value); if (!min || min < 1 || min > 1440) return toast('時間を分で入力してください');
+      const s = sportPv();
+      if (await save(() => patchDay(date, { ex: { [uid()]: { n: s[0], min, k: burn(s[1], min, weightOn(date)), t: Date.now() } } }), `${s[0]}を追加しました`)) small.close();
+    } else if (kind === 'weight') {
+      const w = numIn($('#w-kg').value), ft = $('#w-fat').value.trim() ? numIn($('#w-fat').value) : null;
+      if (!w || w < 25 || w > 250) return toast('体重はkgで入力してください（例 60.5）');
+      if ($('#w-fat').value.trim() && !(ft >= 3 && ft <= 70)) return toast('体脂肪率は3〜70で入力してください');
+      document.activeElement.blur();
+      if (await save(() => saveWeight(date, { w, f: ft }), `${jp(date)}の体重を保存しました`)) { delete draft['w-kg']; delete draft['w-fat']; render(); if (days.has(today())) await save(() => patchDay(today(), {})); }
+    } else if (kind === 'check') {
+      const { rec, err, at } = readCheck(), old = check.id;
+      $('#k-err').textContent = err || '';
+      if (err) { $('#k-' + at).focus(); return toast(err); }
+      document.activeElement.blur();
+      if (await save(async () => { await store.patch('checks', rec.d, rec); if (old && old !== rec.d) await store.remove('checks', old); }, `${dateY(rec.d)}の結果を${old ? '変更' : '登録'}しました`)) { clearCheck(); render(); scrollTo(0, 0); }
+    } else if (kind === 'profile') {
+      const { p, err } = readProfile();
+      if (err) { $('#p-err').textContent = err === 'empty' ? '空いている欄を数字で入力してください。' : err; return; }
+      document.activeElement.blur();
+      const first = !profile;
+      if (await save(async () => { if (first) await saveWeight(today(), { w: p.start }); await store.patch('me', 'profile', p); }, first ? '目標を設定しました' : '変更を保存しました')) {
+        for (const k in draft) if (k.startsWith('p-')) delete draft[k];
+        if (days.get(today())) await save(() => store.patch('days', today(), { tg: plan().kcal }));
+        if (first) location.hash = 'day'; scrollTo(0, 0); render();
+      }
+    }
+  } finally { btn.disabled = false; }
+});
+addEventListener('hashchange', () => { document.activeElement?.blur?.(); scrollTo(0, 0); render(); });
+new ResizeObserver(() => { drawWeight(); drawCharts(); }).observe(view);
+let lastToday = today();
+// 日付が変わったら、開いたままでも今日の画面に進める。入力中は終わるまで待つ。
+const nextDay = () => { const t = today(); if (document.hidden || t === lastToday || dlg.open || small.open || !profile) return; if (date === lastToday) date = t; lastToday = t; render(); };
+document.addEventListener('visibilitychange', nextDay); setInterval(nextDay, 30000); [dlg, small].forEach(d => d.addEventListener('close', nextDay));
+
+// ---------- Googleログイン（GitHub版） ----------
+const LOGIN_NG = { popup: 'ログインの小窓が開けませんでした。ブラウザの設定で、このサイトのポップアップを許可してください', closed: 'ログインが途中で閉じられました', scope: 'Googleドライブへの保存を許可すると使えます。もう一度ログインして、チェックを入れてください', offline: '通信を確認してください', broken: 'ドライブの記録ファイルが読めません。ファイルを書き換えていないか確認してください', unsent: 'まだドライブに送っていない記録があります。先に「いま同期する」を押してください' };
+const loginError = e => { console.error(e); toast(e.code === 'other' ? `この端末は${e.message}の記録を使っています。同じアカウントでログインしてください` : LOGIN_NG[e.code] || 'Googleにつながりませんでした。もう一度お試しください'); };
+const googleLogin = async () => { try { await store.login(); return true; } catch (e) { loginError(e); return false; } };
+function loginView() {
+  document.body.dataset.tab = 'sets'; $('#nav').hidden = true;
+  view.innerHTML = `<section class="band" style="min-height:70vh;display:grid;align-content:center;gap:16px"><h1><svg class="lg2" role="img" aria-label="ロゴケン"><use href="#lg2"/></svg></h1><p>Googleでログインすると、スマホでもパソコンでも同じ記録を使えます。</p><p class="sub" style="color:inherit">記録は、あなたのGoogleドライブの「ロゴケン」フォルダに保存します。このアプリが作ったファイル以外は見られません。</p><div><button type="button" class="pri" id="glogin">Googleでログイン</button></div><p class="sub"><a href="privacy.html" style="color:inherit">プライバシーポリシー</a></p></section>`;
+  return new Promise(ok => { $('#glogin').onclick = e => once(e.currentTarget, async () => { if (await googleLogin()) ok(); }); });
+}
+const syncText = () => { const i = store.info(); return i.state === 'login' ? 'Googleとつなぎ直す' : i.state === 'wait' ? '未送信の記録があるか、通信できません。あとで自動で送ります' : ''; };
+function showSync() { const b = $('#sync'), s = store.info().state; b.textContent = syncText(); b.hidden = s === 'ok'; b.disabled = s === 'wait'; if ($('#g-state')) $('#g-state').textContent = driveState(); }
+const driveState = () => { const i = store.info(), t = i.at && new Date(i.at); return `${i.email || ''}　最後の同期 ${t ? `${t.getMonth() + 1}/${t.getDate()} ${t.getHours()}:${pad(t.getMinutes())}` : 'まだ'}`; };
+$('#sync').onclick = e => once(e.currentTarget, async () => { if (await googleLogin()) toast('Googleドライブとつながりました'); }).then(showSync);
+
+// ---------- 起動 ----------
+const notice = m => { const n = $('#notice'); n.textContent = m || ''; n.hidden = !m; };
+const lost = e => { console.error(e); notice('記録とのつながりが切れました。ページを開き直してください。'); };
+async function boot(old) {
+  if (old?.date) { date = old.date; draft = old.draft || {}; build = old.build || null; check = old.check || null; recipe = old.recipe || null; }
+  window.claude?.hot?.snapshot(() => ({ date, draft, build, recipe, check }));
+  const slow = setTimeout(() => notice('記録の読み込みに時間がかかっています。通信を確認してください。'), 10000);
+  try {
+    const [m, br, s] = await Promise.all([get('menus.json'), get('brands.json'), Store.open()]);
+    menus = m.map(([n, y, u, cat, v]) => ({ n, u, cat, q: 1, v, k: 'm:' + n, s: norm(n + ' ' + y) }));
+    brands = br.flatMap(brandItems); brands.byKey = new Map(brands.map(x => [x.k, x]));
+    store = s;
+  } catch (e) { console.error(e); clearTimeout(slow); view.innerHTML = '<p class="wait">データを読み込めませんでした。ページを開き直してください。</p>'; return; }
+  if (!store) { clearTimeout(slow); view.innerHTML = '<p class="wait">記録の保存先につながりません。claude.aiにログインしてから開いてください。</p>'; return; }
+  if (store.place === 'drive') { clearTimeout(slow); notice(''); if (store.needLogin()) await loginView(); $('#sync').hidden = false; store.onState(showSync); }
+  const live = cached => { if (!cached) { clearTimeout(slow); notice(''); } };
+  store.watch('me', null, (rows, cached) => { profile = rows.find(r => r.id === 'profile')?.data || null; if (profile || !cached) ready.me = true; live(cached); render(); }, lost);
+  store.watch('days', oldest, rows => { const seen = new Set(rows.map(r => r.id)); for (const k of days.keys()) if (k >= oldest && !seen.has(k)) days.delete(k); rows.forEach(r => days.set(r.id, r.data)); render(); }, lost);
+  store.watch('weights', null, rows => { for (const k in weights) delete weights[k]; rows.forEach(r => weights[r.id] = r.data.days); render(); }, lost);
+  store.watch('checks', null, rows => { checks.clear(); rows.forEach(r => checks.set(r.id, r.data)); render(); }, lost);
+  store.watch('foods', null, rows => { mine.clear(); rows.forEach(r => mine.set(r.id, r.data)); if (dlg.open && sheet.tab === 'mine') drawHits(); render(); }, lost);
+}
+// GitHub版では、一度読んだアプリの部品を端末に残し、次からは通信せずに開く。
+if (!window.claude?.use && GOOGLE_CLIENT_ID && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+window.claude?.hot?.ready ? claude.hot.ready(boot) : boot(window.claude?.hot?.data);
+}
