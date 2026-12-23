@@ -612,11 +612,11 @@ const setRec = (n, xs) => ({ n, u: '1食', v: total(xs).map(a => +a.toFixed(3)),
 const spread = (x, q = 1) => x.items?.length ? x.items.map(a => ({ ...a, q: a.q * q, s: x.id })) : [{ ...x, q }];
 const KINDS = ['コンビニ', 'お菓子', 'ファミレス', '外食チェーン'];
 // brands.json の1店分を検索用の形にする。公表されていない栄養素は miss に入れ、値は0。
-const ALIAS = [[/おむすび|^手巻 |^直巻 |^味付/, 'おにぎり'], [/おにぎり/, 'おむすび'], [/鮭|しゃけ/, '鮭 さけ しゃけ'], [/唐揚げ|から揚げ|からアゲ/, 'からあげ'], [/牛めし/, '牛丼'], [/ポテトチップス/, 'ぽてち'], [/ゆで卵|ゆでたまご/, 'ゆで卵 ゆでたまご']];
+const ALIAS = [[/おむすび|^手巻 |^直巻 |^味付/, 'おにぎり'], [/おにぎり/, 'おむすび'], [/鮭|しゃけ/, '鮭 さけ しゃけ'], [/唐揚げ|から揚げ|からアゲ/, 'からあげ'], [/牛めし/, '牛丼'], [/ポテトチップス/, 'ぽてち'], [/じゃがビー/, 'jagabee'], [/ゆで卵|ゆでたまご/, 'ゆで卵 ゆでたまご']];
 function brandItems({ n: shop, k: cat, a, i }) {
   return i.map(([name, u, ...r]) => {
     const v = zero(), miss = []; [0, 1, 2, 3, 6].forEach((k, j) => { r[j] == null ? miss.push(k) : v[k] = r[j]; });
-    return { n: `${shop} ${name}`, name, shop, cat, u, q: 1, v, miss, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
+    return { n: `${shop} ${name}`, name, shop, cat, u, q: u === 'g' ? .3 : 1, v, miss, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
   });
 }
 function drawHits() {
@@ -652,7 +652,7 @@ function drawHits() {
   const grid = sheet.tab === 'find' && !sheet.q.trim() && !sheet.cat, to = sheet.forSet ? 'セット' : MEALS[sheet.meal];
   list.className = 'items foods' + (grid ? ' tiles' : '');
   list.innerHTML = hits.slice(0, sheet.max).map((x, i) => {
-    const f = foodIcon(x), sub = x.items ? esc(x.items.map(a => a.n).join('、')) : x.u === 'g' ? (grid ? amount(x) : '100gあたり') : (x.shop ? esc(x.shop) + '　' : '') + amount(x) + (x.miss?.includes(1) ? '　カロリーのみ' : '');
+    const f = foodIcon(x), sub = x.items ? esc(x.items.map(a => a.n).join('、')) : (x.shop ? esc(x.shop) + '　' : '') + (x.u === 'g' && !grid ? '100gあたり' : amount(x)) + (x.miss?.includes(1) ? '　カロリーのみ' : '');
     return `<li${grid ? ` style="--t:${f[1]}"` : ''}><button type="button" class="it" data-do="pick" data-i="${i}">${iconSvg(f)}<b>${esc(x.name || x.n)}</b><span class="ln"><small>${sub}</small><span class="num">${f0(x.v[0] * (x.u === 'g' && !grid ? 1 : x.q))}<small> kcal</small></span></span></button><button type="button" class="plus" data-do="quick" data-i="${i}" aria-label="${esc(x.name || x.n)}を${to}に追加"></button></li>`;
   }).join('')
     + (hits.length > sheet.max ? '<li><button type="button" class="link" data-do="more">さらに表示</button></li>' : '') || `<li class="empty">${note}</li>`;
