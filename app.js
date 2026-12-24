@@ -174,10 +174,10 @@ function dayView() {
   const cheat = x.cheat ? `<p class="cheat"><b>チートデイ</b>体重を保つ量まで食べられる日です。</p>` : now && profile.cheat && cheatOk(x.e) ? `<p class="cheat soon">次のチートデイは${jp(cheats().next)}</p>` : '';
   const meals = MEALS.map((m, i) => {
     const xs = x.items.filter(a => a.m === i), k = total(xs)[0];
-    return `<div class="meal"><div class="row"><h3>${m} <span class="num">${f0(k)}</span><small> kcal</small></h3>
+    return `<div class="meal c${i}"><div class="row"><h3>${m} <span class="num">${f0(k)}</span><small> kcal</small></h3>
       ${xs.length ? `<button type="button" class="link" data-do="set" data-i="${i}">セットに登録</button>` : `<button type="button" class="link" data-do="copy" data-i="${i}">前回と同じ</button>`}
       <button type="button" class="link" data-do="open" data-i="${i}">追加</button></div>
-      <ul class="items">${xs.map(a => `<li><button type="button" class="it" data-do="edit" data-id="${a.id}"><b>${esc(a.n)}</b><span class="num">${f0(a.v[0] * a.q)}<small> kcal</small></span><small>${amount(a)}</small></button><button type="button" class="x" data-do="del" data-id="${a.id}" aria-label="${esc(a.n)}を削除">×</button></li>`).join('')}</ul></div>`;
+      <ul class="items bars">${xs.map(a => `<li><button type="button" class="it" data-do="edit" data-id="${a.id}"><b>${esc(a.n)}</b><span class="num">${f0(a.v[0] * a.q)}<small> kcal</small></span><small>${amount(a)}</small></button><button type="button" class="x" data-do="del" data-id="${a.id}" aria-label="${esc(a.n)}を削除">×</button></li>`).join('')}</ul></div>`;
   }).join('');
   return `<section class="band">
     <div class="date"><button type="button" data-do="move" data-i="-1" aria-label="前の日">‹</button><label class="pick">${jp(date)}<input type="date" id="jump" aria-label="日付を選ぶ" value="${date}" max="${today()}"></label><button type="button" data-do="move" data-i="1" aria-label="次の日" ${now ? 'disabled hidden' : ''}>›</button>${now ? '' : '<button type="button" class="today" data-do="today">今日へ</button>'}</div>
@@ -191,7 +191,7 @@ function dayView() {
   <div class="wrap cols"><div>
     <section class="sect"><h2>食べたもの</h2>${meals}</section>
     <section class="sect"><div class="row"><h2>運動</h2><button type="button" class="link" data-do="sport">追加</button></div>
-      <ul class="items">${x.ex.map(a => `<li><span class="it"><b>${esc(a.n)}</b><span class="num">${f0(a.k)}<small> kcal</small></span><small>${a.min}分</small></span><button type="button" class="x" data-do="delx" data-id="${a.id}" aria-label="${esc(a.n)}を削除">×</button></li>`).join('') || '<li class="empty">運動を記録すると、消費分だけ目標が増えます。</li>'}</ul></section>
+      <ul class="items bars cx">${x.ex.map(a => `<li><span class="it"><b>${esc(a.n)}</b><span class="num">${f0(a.k)}<small> kcal</small></span><small>${a.min}分</small></span><button type="button" class="x" data-do="delx" data-id="${a.id}" aria-label="${esc(a.n)}を削除">×</button></li>`).join('') || '<li class="empty">運動を記録すると、消費分だけ目標が増えます。</li>'}</ul></section>
     <section class="sect"><h2>体重</h2><form class="grid" data-form="weight" style="margin-top:10px">${weightFields(w)}</form></section>
   </div>
   <section class="sect"><div class="row"><h2>${now ? '今日の栄養バランス' : '1日の判定'}</h2>${n ? `<span class="score num">${x.score}<i>点</i></span>` : ''}</div>
@@ -327,11 +327,11 @@ function setsView() {
   const sets = myList(), often = history(-1).filter(x => !x.k?.startsWith('c:')).slice(0, 12);
   return `<section class="band"><h1>マイセット</h1><p style="font-weight:500">「追加」を押して食事を選ぶと、${date === today() ? '今日' : jp(date)}の記録に入ります。</p></section>
   <div class="wrap cols"><section class="sect"><div class="row"><h2>登録したセット</h2></div><div class="row two"><button type="button" class="pri" data-do="newset">セットを作る</button><button type="button" class="pri" data-do="newrecipe">レシピから作る</button></div>
-    <ul class="items">${sets.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${x.items ? esc(x.items.map(a => a.n).join('、')) : esc(x.u) + (x.recipe ? '・自分のレシピ' : '')}</small><span class="num">${f0(x.v[0])}<small> kcal</small></span>
+    <ul class="items bars">${sets.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${x.items ? esc(x.items.map(a => a.n).join('、')) : esc(x.u) + (x.recipe ? '・自分のレシピ' : '')}</small><span class="num">${f0(x.v[0])}<small> kcal</small></span>
       <button type="button" class="link" data-do="${x.recipe ? 'editrecipe' : x.items ? 'editset' : 'myedit'}" data-id="${x.id}">編集</button><button type="button" class="link" data-do="mydel" data-id="${x.id}">削除</button></div>
       <button type="button" class="pri" data-do="addset" data-id="${x.id}" aria-label="${esc(x.n)}を追加">追加</button></li>`).join('') || '<li class="empty">よく食べる組み合わせは「セットを作る」から登録できます。検索にない自分の料理は「レシピから作る」で計算できます。食事のページの「セットに登録」なら、食べた記録からそのまま作れます。</li>'}</ul></section>
   <section class="sect"><h2>よく食べるもの</h2><p class="sub">記録が多い順です。前回と同じ量で追加します。</p>
-    <ul class="items">${often.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${amount(x)}</small><span class="num">${f0(x.v[0] * x.q)}<small> kcal</small></span></div><button type="button" class="sec" data-do="again" data-id="${esc(x.k || x.n)}" aria-label="${esc(x.n)}を追加">追加</button></li>`).join('') || '<li class="empty">食事を記録すると、ここに自動で並びます。</li>'}</ul></section></div>`;
+    <ul class="items bars">${often.map(x => `<li class="set"><div><b>${esc(x.n)}</b><small>${amount(x)}</small><span class="num">${f0(x.v[0] * x.q)}<small> kcal</small></span></div><button type="button" class="sec" data-do="again" data-id="${esc(x.k || x.n)}" aria-label="${esc(x.n)}を追加">追加</button></li>`).join('') || '<li class="empty">食事を記録すると、ここに自動で並びます。</li>'}</ul></section></div>`;
 }
 function buildView() {
   const v = total(build.items);
@@ -339,7 +339,7 @@ function buildView() {
     <p class="facts">${[1, 2, 3, 6].map(i => `<span>${NUT[i][0]} ${fx(v[i], 1)}g</span>`).join('')}</p></section>
   <div class="wrap" style="max-width:720px;margin-inline:auto;padding-inline:16px"><form data-form="build"><label>セットの名前<input id="b-n" autocomplete="off" maxlength="60" placeholder="例：いつもの朝食" value="${esc(build.n)}"></label>
     <div class="row" style="margin-top:22px"><h2>中身</h2></div><div class="row two"><button type="button" class="sec" data-do="buildadd">検索して選ぶ</button><button type="button" class="sec" data-do="newrecipe">レシピから作る</button></div>
-    <ul class="items">${build.items.map((a, i) => `<li><button type="button" class="it" data-do="buildedit" data-i="${i}"><b>${esc(a.n)}</b><span class="num">${f0(a.v[0] * a.q)}<small> kcal</small></span><small>${amount(a)}</small></button><button type="button" class="x" data-do="builddel" data-i="${i}" aria-label="${esc(a.n)}を外す">×</button></li>`).join('') || '<li class="empty">「検索して選ぶ」から、いつも一緒に食べるものを入れてください。</li>'}</ul>
+    <ul class="items bars">${build.items.map((a, i) => `<li><button type="button" class="it" data-do="buildedit" data-i="${i}"><b>${esc(a.n)}</b><span class="num">${f0(a.v[0] * a.q)}<small> kcal</small></span><small>${amount(a)}</small></button><button type="button" class="x" data-do="builddel" data-i="${i}" aria-label="${esc(a.n)}を外す">×</button></li>`).join('') || '<li class="empty">「検索して選ぶ」から、いつも一緒に食べるものを入れてください。</li>'}</ul>
     <div class="row" style="margin-top:22px"><button type="button" class="sec" data-do="buildcancel" style="flex:1;min-height:48px">やめる</button><button class="pri" style="flex:2">${build.id ? '変更を保存' : 'セットを登録'}</button></div></form></div>`;
 }
 
@@ -781,7 +781,7 @@ function drawHits() {
   }
   if (sheet.forRecipe) hits = hits.filter(usable);
   const grid = sheet.tab === 'find' && !sheet.q.trim() && !sheet.cat, to = sheet.forRecipe ? '材料' : sheet.forSet ? 'セット' : MEALS[sheet.meal];
-  list.className = 'items foods' + (grid ? ' tiles' : '');
+  list.className = 'items foods' + (grid ? ' tiles' : sheet.tab === 'mine' ? ' bars' : '');
   list.innerHTML = hits.slice(0, sheet.max).map((x, i) => hitRow(x, i, grid, to)).join('')
     + (hits.length > sheet.max ? '<li><button type="button" class="link" data-do="more">さらに表示</button></li>' : '') || `<li class="empty">${note}</li>`;
   if (sheet.tab === 'find' && sheet.q.trim() && !sheet.forRecipe) list.insertAdjacentHTML('beforeend', '<li><button type="button" class="link" data-do="torecipe">自分の料理をレシピから計算する</button></li>');

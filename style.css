@@ -182,3 +182,13 @@ label small{font-weight:400}
 #small form[data-form=jan]{flex-wrap:nowrap}form[data-form=jan] input{flex:1;min-width:0}
 
 .cheat{margin-top:8px;font-weight:500}.cheat b{display:inline-block;margin-right:10px;padding:1px 10px;border-radius:999px;background:#ff9db4;color:#22304f}
+
+/* 記録と登録したものは角丸の帯で並べる。食事のページは食事ごとに色を変え、ほかはうすいグレー */
+.c0{--bar:light-dark(#fff1c4,#463c1d)}.c1{--bar:light-dark(#dcf0fc,#1e3d54)}.c2{--bar:light-dark(#e6e5fb,#34335f)}.c3{--bar:light-dark(#ffe3ea,#502c3a)}.cx{--bar:light-dark(#d9f1e3,#1f4335)}
+.bars{display:grid;gap:8px;margin-top:8px}.bars:empty{display:none}
+.bars li:not(.empty){border:0;border-radius:18px;background:var(--bar,var(--soft))}
+.bars .it{padding:10px 0 10px 16px;min-height:60px;border-radius:18px}.bars .it:last-child{padding-right:16px}.bars .it b{font-weight:700}
+.bars small,.bars .x{color:light-dark(#4d5a75,#b9c4da)}
+.bars .set{padding:12px 14px 12px 16px}.bars .set .link{padding:0 8px 0 0;margin-right:8px}
+.bars .set>.sec{background:var(--bg);border-color:transparent;border-radius:24px;font-weight:700;padding:0 20px}
+.bars .plus{background:var(--bg);margin-right:12px}.bars li:not(.empty)>.link:only-child{margin:auto}
