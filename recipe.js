@@ -1,6 +1,7 @@
 // レシピの文章から、材料・分量・グラム数を読み取る。
 // dict: ingredients.json の [名前の配列, 食品番号の配列, {単位: g}]、find: 名前から食品を探す関数。
-function recipeReader(dict, find) {
+// goods: 商品やメニューのキーからその1件を返す関数、guess: 名前から市販の商品のキーを探す関数。
+function recipeReader(dict, find, goods = () => null, guess = () => null) {
   const bare = s => norm(s).replace(/[()（）\[\]「」\s]/g, '');
   const names = new Map();
   for (const [ns, codes, units] of dict) for (const n of ns) names.set(bare(n), { codes, units, head: ns[0] });
@@ -13,7 +14,7 @@ function recipeReader(dict, find) {
     [new RegExp(RANGE + '\\s*(kg|キログラム|g|グラム)', 'i'), 1, 3],
     [new RegExp(RANGE + '\\s*(ml|cc|l|リットル)(?![a-z])', 'i'), 1, 3],
     [new RegExp('(大さじ|大匙|おおさじ|大(?=\\s*\\d)|小さじ|小匙|こさじ|小(?=\\s*\\d)|カップ)\\s*' + RANGE), 2, 1],
-    [new RegExp(RANGE + '\\s*(カップ|cm|センチ|人前|合|斤|個|コ|こ|ケ|本|枚|玉|株|束|袋|パック|缶|丁|片|かけ|切れ|房|尾|匹|杯|膳|節|腹|皿|箱)'), 1, 3],
+    [new RegExp(RANGE + '\\s*(カップ|cm|センチ|人前|合|斤|個|コ|こ|ケ|本|枚|玉|株|束|袋|パック|缶|丁|片|かけ|切れ|房|尾|匹|杯|膳|節|腹|皿|箱|粒|ピース|包|食(?!パン))'), 1, 3],
     [new RegExp(`(半)(分|丁|玉|個|本|株|束|袋|パック|缶)`), 1, 2]
   ];
   const num = s => {
@@ -21,6 +22,8 @@ function recipeReader(dict, find) {
     const m = s.match(/^(?:(\d+(?:\.\d+)?)[と ])?(\d+)\/(\d+)$/);
     return m ? (Number(m[1]) || 0) + (Number(m[3]) ? m[2] / m[3] : 0) : Number(s);
   };
+
+  const HEAD = /^(?:[★☆●○◎◆◇■□▲△▼▽※*•·・\-]+|[A-DＡ-Ｄ]\s*(?=[^\sa-z0-9])|\([A-D]\)|\[[A-D]\])\s*/;
 
   // 分量の部分を取り出す。グラム表記があればそれを優先。
   function quantity(s) {
@@ -65,16 +68,43 @@ function recipeReader(dict, find) {
     return hit ? { ...hit, sure: false } : null;
   }
 
+  // 選んだ商品の名前で始まる行か。続きは分量か、何もないときだけ。
+  function chosen(line, fix) {
+    for (const id of Object.keys(fix).filter(k => typeof fix[k] === 'string').sort((a, b) => b.length - a.length)) {
+      if (!bare(line).startsWith(id)) continue;
+      let i = line.length; while (i && bare(line.slice(0, i)) !== id) i--;
+      const rest = line.slice(i).trim();
+      if (i && (!rest || /^(約|半|[\d.(])/.test(rest))) return { id, name: line.slice(0, i).trim(), rest };
+    }
+    return null;
+  }
+  // 商品の分量。グラムではなく、枚・個・袋など商品の数え方で返す。書いていなければ1回分。
+  function pieces(u, text) {
+    const ms = measures(u), m = text.match(new RegExp(RANGE + '\\s*([^\\d\\s()]*)'));
+    if (!m) return { ...ms[0], n: ms[0].per, auto: true };
+    let n = num(m[1]); if (m[2]) n = (n + num(m[2])) / 2;
+    const w = m[3].toLowerCase(), few = /^(枚|個|粒|本|切れ|ピース|コ|こ|ケ)/;
+    if (m[1] === '半' || /^人?[食前]/.test(w)) return { ...ms[0], n: n * ms[0].per };
+    const hit = !w ? ms[0] : ms.find(x => w.startsWith(x.u)) || (few.test(w) && few.test(ms[0].u) ? ms[0] : null);
+    return hit ? { ...hit, n } : { ...ms[0], n: null };
+  }
+
   // 1つの文章 → { serves, rows, skipped }
-  return function read(text, fix = {}, own = {}) {
+  function read(text, fix = {}, own = {}) {
     let serves = null; const rows = [], skipped = [], count = {};
+    const product = (name, id, prod, text, sure) => {
+      const key = id + '#' + (count[id] = (count[id] || 0) + 1), p = pieces(goods(prod).u, text), typed = own[key] != null;
+      rows.push({ key, id, name, qty: text, prod, codes: null, sure, auto: p.auto && !typed, typed, unit: p.u, per: p.per, g: typed ? own[key] : p.n == null ? null : +p.n.toFixed(2) });
+    };
     for (const raw of text.split(/\n/)) {
       let line = raw.replace(/(\d)([½¼¾⅓⅔⅛])/g, '$1と$2').normalize('NFKC').replace(/⁄/g, '/').replace(/[\t ]+/g, ' ').trim();
       if (!line) continue;
       const people = line.match(/(\d+)(?:\s*[~〜-]\s*\d+)?\s*(?:人分|人前|人份)/);
       if (people && !/[g個本枚]\s*$/.test(line) && line.replace(people[0], '').replace(/[材料分量作りやすい()【】\[\]:・\s]/g, '') === '') { serves = +people[1]; continue; }
       if (/^[【\[]?(作り方|手順|つくり方)/.test(line)) break;
-      line = line.replace(/^(?:[★☆●○◎◆◇■□▲△▼▽※*•·・\-]+|[A-DＡ-Ｄ]\s*(?=[^\sa-z0-9])|\([A-D]\)|\[[A-D]\])\s*/, '');
+      const as = chosen(line, fix) || chosen(line.replace(HEAD, ''), fix);
+      if (as && goods(fix[as.id])) { product(as.name, as.id, fix[as.id], as.rest, true); continue; }
+      line = line.replace(HEAD, '');
       const each = /各/.test(line);
       const parts = each ? [line] : line.split(/、|,(?!\d)/).map(s => s.trim()).filter(Boolean);
       const last = parts.length > 1 ? quantity(parts.at(-1)) : null;
@@ -88,8 +118,10 @@ function recipeReader(dict, find) {
           if (q) for (let extra; (extra = quantity(name)) && !extra.vague;) name = name.slice(0, extra.at) + name.slice(extra.at + extra.text.length);
           name = name.replace(/[…:=]+|\.{2,}|・{2,}/g, ' ').replace(/(約|程度|くらい|ぐらい|\(\s*\)|分$)/g, '').replace(/\s+/g, ' ').trim();
           if (!name) continue;
-          const id = bare(name), nth = count[id] = (count[id] || 0) + 1, key = id + '#' + nth;
-          const m = fix[id] ? { ...(match(name) || {}), codes: [fix[id]], sure: true } : match(name);
+          const id = bare(name), prod = typeof fix[id] === 'string' ? fix[id] : fix[id] ? null : guess(name);
+          if (prod && goods(prod)) { product(name, id, prod, q?.text || '', !!fix[id]); continue; }
+          const nth = count[id] = (count[id] || 0) + 1, key = id + '#' + nth;
+          const m = typeof fix[id] === 'number' ? { ...(match(name) || {}), codes: [fix[id]], sure: true } : match(name);
           if (!q && !fix[id] && !names.has(id)) { skipped.push(name); continue; }
           if (!q && (m?.units?.適量 ?? m.units?.少々) != null) q = { n: 1, unit: '適量', text: '', vague: true };
           let g = q ? grams(q, m?.units) : null;
@@ -100,5 +132,13 @@ function recipeReader(dict, find) {
       }
     }
     return { serves, rows, skipped };
+  }
+  // 入力中の1行を、名前と分量に分ける。
+  read.split = raw => {
+    const line = raw.normalize('NFKC').replace(/⁄/g, '/').trim().replace(HEAD, ''), q = quantity(line), tail = !q && line.match(/\s\d+$/);
+    return { name: (q ? line.slice(0, q.at) : tail ? line.slice(0, tail.index) : line).trim(), qty: q ? line.slice(q.at).trim() : tail ? tail[0].trim() : '', known: names.has(bare(q ? line.slice(0, q.at) : line)) };
   };
+  read.bare = bare;
+  read.chosen = chosen;
+  return read;
 }

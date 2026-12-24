@@ -69,6 +69,18 @@ function score(v, rs) {
 const burn = (mets, min, kg) => Math.round((mets - 1) * kg * min / 60 * 1.05);
 
 // 検索用に、全角半角・大小文字・カタカナをそろえる。
+// 「3枚」「1袋(55g)」「1パック(5枚)」のような量の呼び方から、数えられる単位と、その1回分の数を取り出す。先頭がいちばん数えやすい単位。
+function measures(u) {
+  if (u === 'g') return [{ u: 'g', per: 100 }];
+  const [, out, inn = ''] = String(u).normalize('NFKC').match(/^([^(]*)(?:\((.*)\))?/), num = s => { const [a, b] = s.split('/'); return b ? a / b : +a; }, list = [];
+  const add = m => { if (m && num(m[1]) > 0 && !list.some(x => x.u === m[2])) list.push({ u: m[2], per: num(m[1]) }); };
+  add(inn.match(/([\d.]+)\s*(枚|粒|個|本|切れ)/));
+  add([...out.matchAll(/(\d+\/\d+|\d+(?:\.\d+)?)\s*([^\d/.\s]+)/g)].at(-1));
+  const spoon = out.match(/^(大さじ|小さじ)([\d./]+)$/); if (spoon) list.push({ u: spoon[1], per: num(spoon[2]), pre: true });
+  if (!list.length) list.unshift({ u: '食分', per: 1, bare: true });
+  if (!/粉/.test(inn)) add(inn.match(/([\d.]+)\s*(g|ml)/));
+  return list;
+}
 const norm = s => String(s).normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96));
 const WORDS = [['鶏卵', ' 鶏卵 '], ['鶏', ' にわとり '], ['とり肉', ' にわとり '], ['豚', ' ぶた '], ['牛', ' うし '], ['胸', 'むね'], ['玉ねぎ', 'たまねぎ'], ['人参', 'にんじん'], ['大根', 'だいこん'], ['白菜', 'はくさい'],
   ['茄子', 'なす'], ['南瓜', 'かぼちゃ'], ['胡瓜', 'きゅうり'], ['ほうれん草', 'ほうれんそう'], ['小松菜', 'こまつな'], ['玉子', '鶏卵'], ['たまご', '鶏卵'], ['醤油', 'しょうゆ'], ['味噌', 'みそ'], ['砂糖', '白糖'],

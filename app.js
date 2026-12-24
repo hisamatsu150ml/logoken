@@ -158,7 +158,14 @@ function dayView() {
     ${n ? `<p class="sub">${now ? 'ここまでに食べた分での判定です。' : ''}緑の帯が適正の範囲です。${x.items.some(a => a.k?.startsWith('b:')) ? '店や市販の商品は、公表されていない栄養素を0として数えるので、実際より少なめに出ます。' : ''}</p><ul class="adv">${advice(x)}</ul>` : '<p class="empty">食事を追加すると、適正かどうかを判定します。</p>'}
     ${nutRows(x.v, x.rs)}</section></div>`;
 }
-const amount = a => a.u === 'g' ? `${f0(a.q * 100)}g` : `${esc(a.u)}${a.q === 1 ? '' : ` × ${+a.q.toFixed(2)}`}`;
+const num2 = n => +n.toFixed(2);
+const amount = a => {
+  if (a.u === 'g') return `${f0(a.q * 100)}g`;
+  if (a.q === 1) return esc(a.u);
+  const ms = measures(a.u), half = m => Math.abs(a.q * m.per * 2 - Math.round(a.q * m.per * 2)) < .02, w = ms.find(m => /^(g|ml)$/.test(m.u));
+  const m = !half(ms[0]) && w || ms[0], n = m === w ? Math.round(a.q * m.per) : num2(a.q * m.per);
+  return m.bare ? `${esc(a.u)} × ${n}` : esc(m.pre ? m.u + n : n + m.u);
+};
 const weightFields = w => `<label>体重（kg）<input id="w-kg" inputmode="decimal" autocomplete="off" placeholder="${fx(weightOn(date), 1)}" value="${w?.w ?? ''}" required></label>
   <label>体脂肪率（%・任意）<input id="w-fat" inputmode="decimal" autocomplete="off" value="${w?.f ?? ''}"></label><button class="pri full">${jp(date)}の体重を保存</button>`;
 
@@ -170,7 +177,7 @@ function needFoods() {
   return foodsJob ||= Promise.all([get('foods.json'), get('ingredients.json')]).then(([f, ing]) => {
     const list = f.map(([c, n, g, ...v]) => ({ n, g, u: 'g', q: 1, v, k: 'f:' + c, s: norm(n) }));
     list.byCode = new Map(f.map(r => [r[0], r.slice(3)])); list.names = new Map(f.map(r => [r[0], r[1]])); foods = list;
-    readRecipe = recipeReader(ing, k => { const x = findFoods(k)[0]; return x && codeOf(x); });
+    readRecipe = recipeReader(ing, k => { const x = findFoods(k)[0]; return x && codeOf(x); }, goodsBy, guessSnack);
     if (dlg.open && sheet.tab === 'find' && $('#a-list')) drawHits();
     drawRecipe();
   }).catch(e => { console.error(e); foodsJob = null; toast('食品データを読み込めませんでした。通信を確認して、開き直してください'); });
@@ -182,22 +189,39 @@ function findFoods(q) {
   const xs = foods.filter(x => ok(x.s)), meat = /肉/.test(q) ? xs.filter(x => x.g === 11) : [];
   return (meat.length ? meat : xs).sort((a, b) => rank(a) - rank(b) || rare(a) - rare(b) || a.n.length - b.n.length);
 }
+const goodsBy = k => brands.byKey?.get(k) || menus.byKey?.get(k);
+const packed = s => norm(s).replace(/[\s・＆&'!()]/g, '');
+// レシピに書いた名前が市販のお菓子ならそのキー。食品成分表にある名前は食品のほうを使う。
+function guessSnack(name) {
+  const k = packed(name); if (k.length < 2) return null;
+  if (foods.some(x => x.s.startsWith(k) || x.s.split(' ').includes(k))) return null;
+  return brands.find(x => x.cat === 'お菓子' && packed(x.name).startsWith(k))?.k || null;
+}
+// レシピの材料の候補。食品・メニュー・店や市販の商品をまとめて探す。
+function candidates(q, max) {
+  const k = norm(q.trim()), ok = searcher(q); if (!k) return [];
+  const rank = x => { const s = norm(x.name || x.n); return s.startsWith(k) ? 0 : s.includes(k) ? 1 : 2; };
+  const some = [findFoods(q), menus.filter(x => ok(x.s)), brands.filter(x => ok(x.s))].flatMap((xs, src) => xs.map((x, i) => ({ x, r: rank(x), src, i })));
+  return some.sort((a, b) => a.r - b.r || a.src - b.src || a.i - b.i).slice(0, max).map(a => a.x);
+}
+const candidateRow = (x, act) => `<li><button type="button" class="it" data-do="${act}" data-i="${esc(x.k)}"><b>${esc(x.name || x.n)}</b><span class="num">${f0(x.v[0])}<small> kcal</small></span><small>${x.shop ? esc(x.shop) + '　' : ''}${x.u === 'g' ? '100gあたり' : esc(x.u)}</small></button></li>`;
 const codeOf = x => +x.k.slice(2);
 const foodVec = codes => codes.reduce((s, c) => addv(s, foods.byCode.get(c), 1 / codes.length), zero());
 function cook() {
   const out = readRecipe(recipe.text, recipe.fix, recipe.grams), serves = recipe.serves || out.serves || 1;
   let all = zero(), open = 0;
-  for (const x of out.rows) { x.v = x.codes ? foodVec(x.codes) : null; if (x.v && x.g != null) all = addv(all, x.v, x.g / 100); else open++; }
+  for (const x of out.rows) { x.v = x.prod ? goodsBy(x.prod).v : x.codes ? foodVec(x.codes) : null; x.f = x.g == null ? 0 : x.g / (x.prod ? x.per : 100); if (x.v && x.g != null) all = addv(all, x.v, x.f); else open++; }
   return { ...out, serves, all, one: addv(zero(), all, 1 / serves), open, done: out.rows.length - open };
 }
 function recipeView() {
   return `<section class="band" id="r-sum"></section>
   <div class="wrap cols"><section class="sect"><h2>レシピ</h2><form class="grid" data-form="recipe" style="margin-top:12px">
       <label class="full">料理の名前<input id="r-n" autocomplete="off" maxlength="60" placeholder="例：うちの肉じゃが" value="${esc(recipe.n)}"></label>
-      <label class="full">材料と分量（1行に1つ）<textarea id="r-text" rows="10" placeholder="豚こま 200g&#10;じゃがいも 3個&#10;玉ねぎ 1/2個&#10;しょうゆ 大さじ2&#10;砂糖 大さじ1&#10;サラダ油 小さじ1">${esc(recipe.text)}</textarea></label>
+      <label class="full">材料と分量（1行に1つ。名前を入れると候補が出ます）<textarea id="r-text" rows="${Math.max(4, recipe.text.split('\n').length + 1)}" placeholder="豚こま 200g&#10;じゃがいも 3個&#10;玉ねぎ 1/2個&#10;しょうゆ 大さじ2&#10;砂糖 大さじ1&#10;サラダ油 小さじ1">${esc(recipe.text)}</textarea></label>
+      <ul class="items full" id="r-pick" aria-label="食品の候補" hidden></ul>
       <label class="full">何人分<input id="r-serves" inputmode="decimal" autocomplete="off" value="${recipe.serves || ''}" placeholder="1"></label>
       <button type="button" class="sec" data-do="recipecancel" style="min-height:48px">やめる</button><button class="pri">${recipe.id ? '変更を保存' : build ? 'セットに入れる' : 'この料理を登録'}</button></form></section>
-    <section class="sect"><h2>計算の内訳</h2><p class="sub">グラム数は直せます。食品が違うときは「変更」から選び直せます。</p><div id="r-rows"></div></section></div>`;
+    <section class="sect"><h2>計算の内訳</h2><p class="sub">量は直せます。食品が違うときは「変更」から選び直せます。</p><div id="r-rows"></div></section></div>`;
 }
 function drawRecipe(rows = true) {
   if (!recipe || !$('#r-sum')) return;
@@ -206,16 +230,26 @@ function drawRecipe(rows = true) {
   $('#r-serves').placeholder = c.serves;
   $('#r-sum').innerHTML = `<h1>${recipe.id ? 'レシピを編集' : 'レシピから作る'}</h1><p class="big num" style="font-size:clamp(48px,13vw,76px);line-height:1.05">${f0(c.one[0])}<i>kcal／1人分</i></p>
     <p class="facts">${[1, 2, 3, 6].map(i => `<span>${NUT[i][0]} ${fx(c.one[i], 1)}g</span>`).join('')}<span>全量（${+c.serves.toFixed(2)}人分）${f0(c.all[0])}kcal</span></p>${c.open ? `<p style="font-weight:700;margin-top:6px">まだ計算に入っていない材料が${c.open}つあります。</p>` : ''}`;
-  if (!rows) { for (const x of c.rows) { const e = document.querySelector(`[data-k="${CSS.escape(x.key)}"]`); if (e) e.textContent = x.v && x.g != null ? f0(x.v[0] * x.g / 100) + 'kcal' : '—'; } return; }
-  $('#r-rows').innerHTML = `<ul class="items">${c.rows.map((x, i) => `<li class="ing"><div><b>${esc(x.name)} <small>${esc(x.qty)}</small></b><small>${x.codes ? esc(x.codes.map(k => k ? foods.names.get(k) : '水（0kcal）').join('＋')) : '<span class="err">食品が見つかりません</span>'}</small>${!x.codes ? '' : x.g == null ? '<small class="err">グラム数を入力してください</small>' : !x.sure ? '<small class="low">近い食品で計算しています</small>' : ''}</div>
-      <button type="button" class="link" data-do="swap" data-id="${esc(x.id)}" data-n="${esc(x.name)}">${x.codes ? '変更' : '選ぶ'}</button>
-      <label><input id="rg-${i}" data-g="${esc(x.key)}" inputmode="decimal" autocomplete="off" aria-label="${esc(x.name)}のグラム数" value="${x.g ?? ''}">g</label><span class="num" data-k="${esc(x.key)}">${x.v && x.g != null ? f0(x.v[0] * x.g / 100) + 'kcal' : '—'}</span></li>`).join('') || '<li class="empty">材料を入力すると、ここに1つずつ表示します。</li>'}</ul>
+  if (!rows) { for (const x of c.rows) { const e = document.querySelector(`[data-k="${CSS.escape(x.key)}"]`); if (e) e.textContent = x.v && x.g != null ? f0(x.v[0] * x.f) + 'kcal' : '—'; } return; }
+  $('#r-rows').innerHTML = `<ul class="items">${c.rows.map((x, i) => `<li class="ing"><div><b>${esc(x.name)} <small>${esc(x.qty)}</small></b><small>${x.prod ? esc(`${goodsBy(x.prod).n}（${x.per}${x.unit}で${f0(x.v[0])}kcal）`) : x.codes ? esc(x.codes.map(k => k ? foods.names.get(k) : '水（0kcal）').join('＋')) : '<span class="err">食品が見つかりません</span>'}</small>${!x.v ? '' : x.g == null ? `<small class="err">${x.prod ? '数' : 'グラム数'}を入力してください</small>` : (x.sure ? '' : '<small class="low">近い食品で計算しています</small>') + (x.auto ? `<small class="low">量がないので${x.g}${x.unit}で計算しています</small>` : '')}</div>
+      <button type="button" class="link" data-do="swap" data-id="${esc(x.id)}" data-n="${esc(x.name)}">${x.v ? '変更' : '選ぶ'}</button>
+      <label><input id="rg-${i}" data-g="${esc(x.key)}" inputmode="decimal" autocomplete="off" aria-label="${esc(x.name)}の${x.prod ? `量（${x.unit}）` : 'グラム数'}" value="${x.g ?? ''}">${esc(x.unit || 'g')}</label><span class="num" data-k="${esc(x.key)}">${x.v && x.g != null ? f0(x.v[0] * x.f) + 'kcal' : '—'}</span></li>`).join('') || '<li class="empty">材料を入力すると、ここに1つずつ表示します。</li>'}</ul>
     ${c.skipped.length ? `<p class="sub" style="margin-top:8px">分量がないので計算していない行：${esc(c.skipped.join('、'))}</p>` : ''}
     ${c.rows.length ? '<p class="sub" style="margin-top:8px">個数やさじは標準的な重さで換算した目安です。捨てるゆで汁や、残した煮汁の分は引いていません。</p>' : ''}`;
 }
 const newRecipe = (n = '') => ({ id: null, n, text: '', serves: null, fix: {}, grams: {} });
 let swapping = null;
-function drawSwap() { const q = $('#sw-q').value; $('#sw-list').innerHTML = (q.trim() ? findFoods(q).slice(0, 40) : []).map(x => `<li><button type="button" class="it" data-do="swapto" data-i="${codeOf(x)}"><b>${esc(x.n)}</b><span class="num">${f0(x.v[0])}<small> kcal</small></span><small>100gあたり</small></button></li>`).join('') || '<li class="empty">見つかりません。別の言い方で探してください。</li>'; }
+function drawSwap() { const xs = candidates($('#sw-q').value, 40); $('#sw-list').innerHTML = xs.map(x => candidateRow(x, 'swapto')).join('') || '<li class="empty">見つかりません。別の言い方で探してください。</li>'; }
+// 材料の欄で入力中の行に合う食品を、分量を書く前から下に出す。
+let typing = null;
+function drawPick() {
+  const t = $('#r-text'), ul = $('#r-pick'); if (!t || !ul || !foods.length) return;
+  t.rows = Math.max(4, t.value.split('\n').length + 1);
+  const at = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1, end = (t.value + '\n').indexOf('\n', at), line = t.value.slice(at, end), { name, qty, known } = readRecipe.split(line);
+  const xs = !name || (known && qty) || readRecipe.chosen(line.normalize('NFKC').trim(), recipe.fix) ? [] : candidates(name, 6);
+  typing = { at, end, name, qty }; ul.hidden = !xs.length;
+  ul.innerHTML = xs.map(x => candidateRow(x, 'rpick')).join('');
+}
 
 function setsView() {
   if (recipe) return recipeView();
@@ -660,15 +694,28 @@ function drawHits() {
 }
 function openAmount(x, id) {
   const b = brands.byKey.get(x.k);
-  picked = { ...x, id, s: x.s || (x.items && x.id), day: date }; const g = x.u === 'g', val = g ? Math.round(x.q * 100) : x.q;
-  small.innerHTML = `<form data-form="amount"><h2>${esc(x.n)}</h2><p class="sub">${g ? '食べる部分の重さ（g）' : `${esc(x.u)} を 1 とした量`}</p>${b ? `<p class="sub">${b.est ? '公開データをまとめた値です。' : '店やメーカーの公表値です。'}${b.miss.length ? `${b.miss.map(i => NUT[i][0]).join('・')}は不明なので0で計算します。` : ''}</p>` : ''}
-    <div class="qty"><button type="button" data-do="step" data-i="-1" aria-label="減らす">−</button><input id="q" inputmode="decimal" autocomplete="off" aria-label="${g ? 'グラム' : '量'}" value="${val}"><button type="button" data-do="step" data-i="1" aria-label="増やす">＋</button></div>
-    <div class="chips">${(g ? [30, 50, 80, 100, 150, 200] : [.5, .75, 1, 1.5, 2, 3]).map(n => `<button type="button" data-do="q" data-i="${n}">${g ? n + 'g' : n === .5 ? '半分' : '×' + n}</button>`).join('')}</div>
+  picked = { ...x, id, s: x.s || (x.items && x.id), day: date }; const ms = measures(x.u);
+  picked.ms = ms; picked.m = ms.find(m => { const n = x.q * m.per; return Math.abs(n - Math.round(n * 2) / 2) < .01; }) || ms[0];
+  const val = num2(x.q * picked.m.per);
+  small.innerHTML = `<form data-form="amount"><h2>${esc(x.n)}</h2><p class="sub" id="q-t"></p>${b ? `<p class="sub">${b.est ? '公開データをまとめた値です。' : '店やメーカーの公表値です。'}${b.miss.length ? `${b.miss.map(i => NUT[i][0]).join('・')}は不明なので0で計算します。` : ''}</p>` : ''}
+    <div class="qty"><button type="button" data-do="step" data-i="-1" aria-label="減らす">−</button><input id="q" inputmode="decimal" autocomplete="off" value="${val}"><button type="button" data-do="step" data-i="1" aria-label="増やす">＋</button></div>
+    <div class="chips" id="q-us" role="group" aria-label="数え方"></div><div class="chips" id="q-ns"></div>
     ${id && !x.inSet ? `<label style="margin-top:8px">食事<select id="q-meal">${MEALS.map((m, i) => `<option value="${i}" ${i === x.m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>` : ''}
     <div class="pv" id="pv"></div><div class="row"><button type="button" class="sec" data-do="close" style="flex:1">やめる</button><button class="pri" style="flex:2">${id != null ? '変更を保存' : sheet.forSet ? 'セットに入れる' : `${MEALS[sheet.meal]}に追加`}</button></div></form>`;
-  showAmount(); small.showModal();
+  drawUnit(); showAmount(); small.showModal();
 }
-const qNow = () => { const n = numIn($('#q').value); return n > 0 ? (picked.u === 'g' ? n / 100 : n) : null; };
+const qNow = () => { const n = numIn($('#q').value); return n > 0 ? n / picked.m.per : null; };
+const PIECE = /^(枚|粒|本|切れ|ピース|貫)$/;
+const stepOf = m => /^(g|ml)$/.test(m.u) ? 10 : PIECE.test(m.u) ? 1 : .5;
+// 数え方に合わせて、見出し・単位の切り替え・よく使う数のボタンを描く。
+function drawUnit() {
+  const { m, ms } = picked, w = /^(g|ml)$/.test(m.u), few = PIECE.test(m.u);
+  const ns = m.u === 'g' ? [30, 50, 80, 100, 150, 200] : w ? [50, 100, 150, 200, 300, 500] : few ? [...new Set([1, 2, 3, 5, m.per])].filter(n => n >= 1).sort((a, b) => a - b) : [.5, 1, 1.5, 2, 3];
+  $('#q-t').textContent = picked.u === 'g' ? '食べる部分の重さ（g）' : w ? `食べた量（${m.u}）` : m.bare ? `${picked.u}を1とした量` : `食べた数（${m.u}）`;
+  $('#q').setAttribute('aria-label', $('#q-t').textContent);
+  $('#q-ns').innerHTML = ns.map(n => `<button type="button" data-do="q" data-i="${n}">${n === .5 ? '半分' : esc(m.bare ? '×' + n : m.pre ? m.u + n : n + m.u)}</button>`).join('');
+  $('#q-us').innerHTML = ms.length > 1 ? ms.map((x, i) => `<button type="button" data-do="unit" data-i="${i}" aria-pressed="${x === m}">${esc(x.bare ? '×' : x.u)}で入れる</button>`).join('') : '';
+}
 function showAmount() {
   const q = qNow(), v = addv(zero(), picked.v, q || 0), miss = brands.byKey.get(picked.k)?.miss || [];
   $('#pv').innerHTML = `<strong>${f0(v[0])} kcal</strong>` + [1, 2, 3, 6].map(i => `<span>${NUT[i][0]} ${miss.includes(i) ? '不明' : fx(v[i], 1) + 'g'}</span>`).join('');
@@ -703,7 +750,8 @@ const doing = {
     else await addItems(spread(x, q), sheet.meal, date, `${x.name || x.n}（${amount({ ...x, q })}）を${MEALS[sheet.meal]}に追加しました`);
   }),
   pick: b => { const x = hits[+b.dataset.i]; openAmount(x); },
-  step: b => { const g = picked.u === 'g', el = $('#q'), s = g ? 10 : .25; el.value = Math.max(s, +((numIn(el.value) || 0) + s * b.dataset.i).toFixed(2)); showAmount(); },
+  unit: b => { const q = qNow() || 1; picked.m = picked.ms[+b.dataset.i]; $('#q').value = num2(q * picked.m.per); drawUnit(); showAmount(); },
+  step: b => { const el = $('#q'), s = stepOf(picked.m); el.value = Math.max(s, +((numIn(el.value) || 0) + s * b.dataset.i).toFixed(2)); showAmount(); },
   q: b => { $('#q').value = b.dataset.i; showAmount(); },
   edit: b => { sheet.forSet = false; const x = days.get(date).items[b.dataset.id]; openAmount(x, b.dataset.id); },
   del: b => { const id = b.dataset.id, d = date, x = days.get(d).items[id]; save(() => patchDay(d, { items: { [id]: null } }), `${x.n}を削除しました`, () => save(() => patchDay(d, { items: { [id]: x } }))); },
@@ -741,7 +789,22 @@ const doing = {
     small.innerHTML = `<div class="row"><h2>${esc(b.dataset.n)}の食品を選ぶ</h2><button type="button" class="close" data-do="close">閉じる</button></div><input id="sw-q" type="search" autocomplete="off" aria-label="食品を検索" value="${esc(b.dataset.n.replace(/\(.*/, ''))}"><ul class="items" id="sw-list"></ul>`;
     drawSwap(); small.showModal();
   },
-  swapto: b => { recipe.fix[swapping] = +b.dataset.i; small.close(); drawRecipe(); },
+  swapto: b => {
+    const k = b.dataset.i; recipe.fix[swapping] = k.startsWith('f:') ? +k.slice(2) : k;
+    for (const g in recipe.grams) if (g.startsWith(swapping + '#')) delete recipe.grams[g];
+    small.close(); drawRecipe();
+  },
+  // 候補を選ぶと、その行が「名前 分量」になる。分量を書いていなければ1回分を入れる。
+  rpick: b => {
+    const k = b.dataset.i, t = $('#r-text'), food = k.startsWith('f:'), x = food ? null : goodsBy(k), { at, end, qty } = typing;
+    let name = food ? typing.name : x.name || x.n, id = readRecipe.bare(name);
+    if (!food && recipe.fix[id] && recipe.fix[id] !== k) id = readRecipe.bare(name = x.n);
+    recipe.fix[id] = food ? +k.slice(2) : k;
+    const m = food ? null : measures(x.u)[0], line = `${name} ${qty || (food ? '100g' : m.pre ? m.u + m.per : num2(m.per) + m.u)}`, last = end >= t.value.length;
+    t.value = recipe.text = t.value.slice(0, at) + line + (last ? '\n' : t.value.slice(end));
+    t.focus(); t.selectionStart = t.selectionEnd = at + line.length + (last ? 1 : 0);
+    drawPick(); drawRecipe();
+  },
   buildcancel: () => { build = null; delete draft['b-n']; render(); scrollTo(0, 0); },
   range: b => { range = +b.dataset.i; render(); },
   gsync: b => once(b, async () => { try { store.info().state === 'login' ? await store.login() : await store.sync(true); toast('同期しました'); } catch (e) { loginError(e); } showSync(); }),
@@ -787,7 +850,7 @@ document.addEventListener('input', e => {
   else if (id === 'sw-q') drawSwap();
   else if (e.target.dataset.g) { const n = numIn(e.target.value); if (n >= 0 && n !== null) recipe.grams[e.target.dataset.g] = n; else delete recipe.grams[e.target.dataset.g]; drawRecipe(false); }
   else if (id === 'r-n') recipe.n = e.target.value;
-  else if (id === 'r-text') { recipe.text = e.target.value; clearTimeout(readTimer); readTimer = setTimeout(drawRecipe, 250); }
+  else if (id === 'r-text') { recipe.text = e.target.value; clearTimeout(readTimer); readTimer = setTimeout(drawRecipe, 250); drawPick(); }
   else if (id === 'r-serves') { const n = numIn(e.target.value); recipe.serves = n > 0 ? n : null; drawRecipe(false); }
   else if (view.contains(e.target) && !['jump', 'dump'].includes(id)) { draft[id] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (id.startsWith('p-')) preview(); }
 });
@@ -804,7 +867,7 @@ document.addEventListener('submit', async e => {
   try {
     if (kind === 'amount') {
       const q = qNow(); if (!q || q > 100) return toast('量を数字で入力してください');
-      const { inSet, day, ...x } = picked;
+      const { inSet, day, m: _, ms, ...x } = picked;
       if (sheet.forSet) {
         if (inSet) { build.items[x.id].q = q; small.close(); render(); return; }
         build.items.push(...spread(x, q).map(({ n, u, q, v, k }) => ({ n, u, q, v, k })));
@@ -903,7 +966,7 @@ async function boot(old) {
   const slow = setTimeout(() => notice('記録の読み込みに時間がかかっています。通信を確認してください。'), 10000);
   try {
     const [m, br, s] = await Promise.all([get('menus.json'), get('brands.json'), Store.open()]);
-    menus = m.map(([n, y, u, cat, v]) => ({ n, u, cat, q: 1, v, k: 'm:' + n, s: norm(n + ' ' + y) }));
+    menus = m.map(([n, y, u, cat, v]) => ({ n, u, cat, q: 1, v, k: 'm:' + n, s: norm(n + ' ' + y) })); menus.byKey = new Map(menus.map(x => [x.k, x]));
     brands = br.flatMap(brandItems); brands.byKey = new Map(brands.map(x => [x.k, x]));
     store = s;
   } catch (e) { console.error(e); clearTimeout(slow); view.innerHTML = '<p class="wait">データを読み込めませんでした。ページを開き直してください。</p>'; return; }
