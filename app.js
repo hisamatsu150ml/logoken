@@ -44,12 +44,39 @@ function weightOn(d) {
   for (const x of weightList()) { if (x.d > d) break; w = x.w; }
   return w ?? weightList()[0]?.w ?? profile.start;
 }
-function plan(d = today()) { return energy(profile, weightOn(d), d); }
+// チートデイの予定。食事を記録した過去の日は、そのとき決まっていたほう（ch）を変えない。
+const dayNo = d => Math.round(at(d) / 864e5);
+let cheatMemo = null;
+function cheatPlan(p) {
+  const now = today(), first = [shift(p.cheat, 14), shift(p.cheatOn, 1)].sort()[1], ws = weightList(), hits = new Set();
+  let last = '';
+  const look = d => { // d の前日までの2週間から間隔を決める。チートデイの後3日間は水分で増えるので、体重を見ない。
+    if (d < first) return { every: 14, why: 'first', rate: null };
+    const from = shift(d, -14), w = ws.filter(x => x.d >= from && x.d < d && !(last && x.d > last && x.d <= shift(last, 3))).map(x => [dayNo(x.d), x.w]), ate = [];
+    for (let x = from; x < d; x = shift(x, 1)) { const v = total(itemsOf(x))[0], tg = days.get(x)?.tg; if (v && tg) ate.push(v / (tg + sportsOf(x).reduce((s, a) => s + a.k, 0))); }
+    const e = energy(p, weightOn(d), d);
+    return cheatEvery(w, ate.length >= 5 ? ate.reduce((s, x) => s + x, 0) / ate.length : null, (e.tdee - e.kcal) * 7 / KG_KCAL);
+  };
+  const fixed = d => p.cheatNext >= d && !(last >= p.cheatNext) ? p.cheatNext : null; // 本人が選んだ日を優先する
+  for (let d = p.cheatOn; d <= now; d = shift(d, 1)) {
+    const rec = days.get(d);
+    const hit = d < now && rec?.tg ? rec.ch : fixed(d) ? d === fixed(d) : last ? d >= shift(last, 7) && d >= shift(last, look(d).every) : d >= first;
+    if (hit) { hits.add(d); last = d; }
+  }
+  const next = shift(now, 1), r = look(next), auto = fixed(next) || (last ? shift(last, r.every) : first);
+  return { hits, ...r, next: auto > next ? auto : next, fixed: !!fixed(next) };
+}
+const cheats = () => cheatMemo?.day === today() ? cheatMemo : cheatMemo = { day: today(), ...(profile.cheat ? cheatPlan(profile) : { hits: new Set() }) };
+const cheatOk = e => !e.thin && e.gap > 0.05 && e.tdee - e.kcal >= 100; // 減量中だけ使う
+function plan(d = today()) {
+  const e = energy(profile, weightOn(d), d);
+  return profile.cheat && cheats().hits.has(d) && cheatOk(e) ? { ...e, kcal: e.tdee, cheat: true } : e;
+}
 function dayInfo(d) {
   const items = itemsOf(d), ex = sportsOf(d), v = total(items), e = plan(d);
   const base = (d !== today() && days.get(d)?.tg) || e.kcal, burned = ex.reduce((s, x) => s + x.k, 0), kcal = base + burned;
   const rs = ranges(profile, e.age, kcal);
-  return { d, e, items, ex, v, base, burned, kcal, rs, score: items.length ? score(v, rs) : null };
+  return { d, e, cheat: !!(d !== today() && days.get(d)?.tg ? days.get(d).ch : e.cheat), items, ex, v, base, burned, kcal, rs, score: items.length ? score(v, rs) : null };
 }
 
 // ---------- 保存 ----------
@@ -68,7 +95,8 @@ async function save(job, msg, undo) {
   try { await job(); if (msg) toast(msg, undo); return true; }
   catch (e) { console.error(e); toast(e?.code === 'quota_exceeded' ? '保存容量がいっぱいです' : '保存できませんでした。通信を確認してもう一度お試しください'); return false; }
 }
-const patchDay = (d, data) => store.patch('days', d, { d, ...(days.get(d)?.tg && d !== today() ? {} : { tg: plan(d).kcal }), ...data });
+const patchDay = (d, data) => store.patch('days', d, { d, ...(days.get(d)?.tg && d !== today() ? {} : goalOf(d)), ...data });
+const goalOf = d => { cheatMemo = null; const e = plan(d); return { tg: e.kcal, ch: e.cheat ? 1 : 0 }; };
 const saveWeight = (d, x) => store.patch('weights', d.slice(0, 4), { days: { [d]: x } });
 function addItems(list, meal, d, msg) {
   const ids = {}, t = Date.now();
@@ -80,6 +108,7 @@ function addItems(list, meal, d, msg) {
 // ---------- 画面の描画 ----------
 const view = $('#view');
 function render() {
+  cheatMemo = null;
   const a = document.activeElement;
   if (view.contains(a) && a.matches('input,select,textarea')) { pending = true; return; }
   pending = false;
@@ -132,6 +161,7 @@ function dayView() {
     : [{ ok: 'この日のエネルギーは適正でした', low: 'この日は不足ぎみでした', high: 'この日は食べすぎでした' }[j], x.v[0]];
   if (!n && !now) head[0] = 'この日の目標';
   const w = Object.values(weights).find(y => y?.[date])?.[date];
+  const cheat = x.cheat ? `<p class="cheat"><b>チートデイ</b>体重を保つ量まで食べられる日です。</p>` : now && profile.cheat && cheatOk(x.e) ? `<p class="cheat soon">次のチートデイは${jp(cheats().next)}</p>` : '';
   const meals = MEALS.map((m, i) => {
     const xs = x.items.filter(a => a.m === i), k = total(xs)[0];
     return `<div class="meal"><div class="row"><h3>${m} <span class="num">${f0(k)}</span><small> kcal</small></h3>
@@ -143,7 +173,7 @@ function dayView() {
     <div class="date"><button type="button" data-do="move" data-i="-1" aria-label="前の日">‹</button><label class="pick">${jp(date)}<input type="date" id="jump" aria-label="日付を選ぶ" value="${date}" max="${today()}"></label><button type="button" data-do="move" data-i="1" aria-label="次の日" ${now ? 'disabled hidden' : ''}>›</button>${now ? '' : '<button type="button" class="today" data-do="today">今日へ</button>'}</div>
     <div class="top"><div class="lead"><h1>${head[0]}</h1><div class="bigs"><p class="big num">${f0(head[1])}<i>kcal</i></p><p class="pt num" aria-label="${now ? '今日の点数' : 'この日の点数'}${n ? x.score + '点' : 'はまだありません'}">${n ? x.score : '−'}<small>点</small></p></div>
       <div class="meter" role="img" aria-label="目標の${f0(x.v[0] / x.kcal * 100)}%">${MEALS.map((m, i) => `<b style="width:${total(x.items.filter(a => a.m === i))[0] / Math.max(x.kcal, x.v[0]) * 100}%;background:${FILL[i]}"></b>`).join('')}</div>
-      <p class="facts"><span>食べた量 ${f0(x.v[0])}kcal</span><span>目標 ${f0(x.kcal)}kcal${now && profile.cut && x.e.kcal < x.e.usual ? `（−${f0(x.e.usual - x.e.kcal)}モード）` : ''}${x.burned ? `（運動 +${f0(x.burned)}）` : ''}</span></p></div>
+      <p class="facts"><span>食べた量 ${f0(x.v[0])}kcal</span><span>目標 ${f0(x.kcal)}kcal${now && profile.cut && x.e.kcal < x.e.usual ? `（−${f0(x.e.usual - x.e.kcal)}モード）` : ''}${x.burned ? `（運動 +${f0(x.burned)}）` : ''}</span></p>${cheat}</div>
     <div class="bento">${MEALS.map((m, i) => {
       const xs = x.items.filter(a => a.m === i), k = total(xs)[0];
       return `<button type="button" class="m${i}" data-do="open" data-i="${i}" aria-label="${m}に追加${xs.length ? `。いま${f0(k)}kcal` : ''}"><svg viewBox="0 0 176 140" aria-hidden="true">${PICS[i]}</svg><span>${m}</span><strong>${xs.length ? `${f0(k)}<i>kcal</i>` : 'まだ'}</strong><u class="plus"></u></button>`;
@@ -528,12 +558,15 @@ function goalView() {
     ${profile ? `<label>目標体重（kg）<input id="p-goal" inputmode="decimal" autocomplete="off" value="${p.goal}" required></label>` : `<label>今の体重（kg）<input id="p-now" inputmode="decimal" autocomplete="off" required></label><label class="full">目標体重（kg）<input id="p-goal" inputmode="decimal" autocomplete="off" required></label>`}
     <label class="full">ふだんの活動量<select id="p-pal">${opt(PALS, p.pal || 1.5)}</select></label><label class="full">体重を変えるペース<select id="p-pace">${opt(PACES, p.pace ?? 1)}</select></label>
     <label class="full">推奨カロリーを下げるモード<select id="p-cut" aria-describedby="p-cutnote">${opt(CUTS, p.cut || 0)}</select></label><p id="p-cutnote" class="sub full">このアプリが計算した1日の推奨カロリーから、選んだ分を引いて表示します。下限は${f0(CUT_MIN)}kcalです。</p>
+    <label class="full">チートデイモード<select id="p-cheat" aria-describedby="p-cheatnote">${opt([['', '使わない'], ['1', '使う（周期は自動）']], p.cheat ? '1' : '')}</select></label>
+    <label class="cheatrow">減量を始めた日<input id="p-cfrom" type="date" max="${today()}" value="${p.cheat || today()}"></label><label class="cheatrow">次の日を指定（任意）<input id="p-cnext" type="date" min="${today()}" value="${p.cheatNext >= today() ? p.cheatNext : ''}"></label><p id="p-cheatnote" class="sub full"></p>
     <label class="full" id="p-prow" style="display:flex;align-items:center;gap:10px;font-weight:500"><input id="p-period" type="checkbox" style="width:24px;min-height:24px;margin:0" ${p.period ? 'checked' : ''}>月経がある（鉄の目安に使います）</label>
     <p id="p-err" class="err full" role="alert"></p><button class="pri full">${profile ? '変更を保存' : 'この目標で始める'}</button></form></section>
   <section class="sect"><h2>${profile ? 'データと計算' : '計算のしかた'}</h2>
     ${store.place === 'drive' ? `<details open><summary>Googleドライブ</summary><p id="g-state">${esc(driveState())}</p><p class="sub">あなたのGoogleドライブの中の、このアプリ専用の見えない場所に、小さく圧縮して保存しています。1時間ほどたつと、「Googleとつなぎ直す」のボタンが出ることがあります。</p><div class="row" style="margin:8px 0"><button type="button" class="sec" data-do="gsync">いま同期する</button><button type="button" class="sec" data-do="glogout">この端末からログアウト</button></div><p><a href="privacy.html">プライバシーポリシー</a></p></details>` : ''}
     ${profile ? `<details><summary>バックアップと復元</summary><p class="sub">全記録を文字データにします。コピーしてメモなどに保管できます。</p><div class="row" style="margin:8px 0"><button type="button" class="sec" data-do="export">全記録を取り出す</button><button type="button" class="sec" data-do="copyall">コピー</button><button type="button" class="sec" data-do="import">貼り付けた記録を戻す</button></div><textarea id="dump" rows="5" aria-label="バックアップの文字データ"></textarea></details>` : ''}
     <details ${profile ? '' : 'open'}><summary>目標カロリー</summary><p>基礎代謝（国立健康・栄養研究所の式）に活動量を掛けて、1日に使うエネルギーを出します。減量中は体脂肪1kgを約7,200kcalとして差し引き、基礎代謝は下回らないようにします（「推奨カロリーを下げるモード」を使うときは下回ることがあります）。体重を記録すると自動で計算し直します。</p></details>
+    <details><summary>チートデイ</summary><p>その日だけ目標を「体重を保つ量」に戻します。間隔は、直近2週間の体重の減り方と食べた量を見て、7・10・14・21日から選びます。チートデイの後3日間は、水分で体重が増えやすいので計算に入れません。周期の決め方はこのアプリ独自のもので、代謝が上がることを保証するものではありません。</p></details>
     <details><summary>栄養素の判定と点数</summary><p>「日本人の食事摂取基準（2025年版）」の18歳以上の値を使います。エネルギーは目標の±10%を適正とします。点数はこのアプリ独自の計算で、妊娠・授乳中や治療中の方の基準には対応していません。</p></details>
     <details><summary>健診の判定</summary><p>厚生労働省「標準的な健診・保健指導プログラム」の判定値と比べます。クレアチニン・尿酸・白血球・血小板と、LDL・血糖の低い側、尿検査は日本人間ドック・予防医療学会の2026年度判定区分を使います。診断ではなく目安です。</p></details>
     <details><summary>食品データ</summary><p>食品は文部科学省「日本食品標準成分表（八訂）増補2023年」を加工して使用しています。メニューの値は、一般的な材料と分量から計算したおおよその値です。</p><p>コンビニ・お菓子・外食の商品は、2026年12月までに店やメーカーの公表値と公開データ（tabedata-mcp、kalori）から集めました。スーパーなどの市販品は、だれでも登録できる公開データベース <a href="https://jp.openfoodfacts.org/" target="_blank" rel="noopener">Open Food Facts</a>（ODbL 1.0）から、日本の商品だけを取り出したものです。商品の入れ替えや改定で変わるので、パッケージの表示と違うときは「数値で入力」を使ってください。</p><p>バーコードの読み取りには <a href="https://github.com/undecaf/zbar-wasm" target="_blank" rel="noopener">zbar-wasm</a>（LGPL-2.1-or-later）を、変更せずに使っています。カメラの映像と写真は端末の中だけで調べ、保存も送信もしません。</p></details>
@@ -541,22 +574,38 @@ function goalView() {
 }
 function readProfile() {
   const g = id => $('#p-' + id), p = { sex: g('sex').value, birth: g('birth').value, height: numIn(g('height').value), goal: numIn(g('goal').value), pal: +g('pal').value, pace: +g('pace').value, cut: +g('cut').value, period: g('sex').value === 'f' && g('period').checked, start: profile ? profile.start : numIn(g('now').value) };
+  const on = g('cheat').value, from = g('cfrom').value, next = g('cnext').value;
+  Object.assign(p, { cheat: on ? from || today() : null, cheatOn: on ? (profile?.cheat && profile.cheatOn) || today() : null, cheatNext: on ? next || (profile?.cheatNext < today() ? profile.cheatNext : null) || null : null });
   const now = profile ? weightOn(today()) : p.start;
   let err = '';
   if (!p.birth || !p.height || !p.goal || !now) err = 'empty';
   else if (ageOn(p.birth, today()) < 18) err = '18歳以上の基準で計算するため、18歳未満では使えません。';
   else if (p.height < 120 || p.height > 220) err = '身長はcmで入力してください（例 165）。';
   else if (now < 25 || now > 250 || p.goal > 250) err = '体重はkgで入力してください（例 60.5）。';
+  else if (p.cheat > today() || p.cheatNext && next && next < today()) err = 'チートデイの日付を確認してください。始めた日は今日まで、次の日は今日以降で選べます。';
   else { const min = Math.ceil(18.5 * (p.height / 100) ** 2 * 10) / 10; if (p.goal < min) err = `目標体重は${fx(min, 1)}kg以上にしてください。それより軽いと、やせすぎ（BMI 18.5未満）になります。`; }
   return { p, now, err };
 }
+const CHEAT_WHY = {
+  first: () => '最初の2週間は様子を見ます。', data: () => '体重の記録がまだ少ないので、2週間おきにしています。週に3回ほど量ると、減り方に合わせて変わります。',
+  fast: r => `1週間に${fx(r, 1)}kgと減り方が速いので、1週間おきにしています。`, good: () => '予定どおりに減っているので、2週間おきにしています。',
+  slow: () => '予定より減り方がゆるやかなので、10日おきにしています。', stall: () => '目標に近い量で食べていても体重が止まっているので、1週間おきにしています。',
+  over: () => 'ふだんの日に目標を超えることが多いので、3週間おきに延ばしています。'
+};
+function cheatNote(p, e) {
+  if (!p.cheat) return '減量を始めて2週間たったころから、体重を保つ量まで食べられる日を入れます。周期は体重の動きと食べた量から自動で決めます。';
+  if (!cheatOk(e)) return e.thin ? '今の体重がやせの範囲（BMI 18.5以下）なので、チートデイは入れずに表示します。' : '減量中の設定のときだけ動きます。目標体重と、ペースか「下げるモード」を設定してください。';
+  const r = profile ? cheatPlan(p) : { why: 'first', next: shift(today(), 14) }, now = r.hits?.has(today());
+  return `${now ? '今日はチートデイです。' : ''}次は${jp(r.next)}の予定で、その日の目標は約${f0(e.tdee)}kcalです。${r.fixed ? 'その後は自動で決めます。' : ''}${CHEAT_WHY[r.why](r.rate)}`;
+}
 function preview() {
   const { p, now, err } = readProfile(), box = $('#plan');
-  $('#p-prow').hidden = p.sex !== 'f';
+  $('#p-prow').hidden = p.sex !== 'f'; document.querySelectorAll('.cheatrow').forEach(x => { x.hidden = !p.cheat; });
+  $('#p-cheatnote').textContent = err ? '' : cheatNote(p, energy(p, now, today()));
   $('#p-err').textContent = err === 'empty' ? '' : err;
   if (err) { box.innerHTML = err === 'empty' ? '' : '<p>入力内容を確認してください。</p>'; return; }
-  const e = energy(p, now, today());
-  const when = e.days ? new Date(Date.now() + e.days * 864e5) : null;
+  const e = energy(p, now, today()), every = p.cheat && cheatOk(e) && profile ? cheatPlan(p).every : 0;
+  const when = e.days ? new Date(Date.now() + e.days * (every ? every / (every - 1) : 1) * 864e5) : null; // チートデイの分だけ遅くなる
   const low = p.cut && (e.thin ? '今の体重がやせの範囲（BMI 18.5以下）なので、下げずに表示しています。' : e.floored ? `ふだんの推奨${f0(e.usual)}kcalから下げ、下限の${f0(CUT_MIN)}kcalで止めています。` : `ふだんの推奨${f0(e.usual)}kcalから${p.cut}kcal下げています。${e.kcal < e.bmr ? `基礎代謝より${f0(e.bmr - e.kcal)}kcal少ない量です。体調が悪いときは下げ幅を小さくしてください。` : ''}`);
   const say = p.cut ? `${low}${when ? `${when.getFullYear()}年${when.getMonth() + 1}月ごろに${fx(p.goal, 1)}kgになる計算です。` : ''}`
     : e.floored && e.pace < .05 ? '基礎代謝を下回るため、食事だけでの減量はすすめません。活動量を増やすのがおすすめです。'
@@ -674,7 +723,7 @@ const myList = () => {
 const setRec = (n, xs) => ({ n, u: '1食', v: total(xs).map(a => +a.toFixed(3)), items: xs.map(x => ({ n: x.n, u: x.u, q: x.q, v: x.v, k: x.k || 'h:' + x.n })), t: Date.now() });
 // 中身のあるセットは1品ずつに分ける。記録したあとで量を直せるように。
 const spread = (x, q = 1) => x.items?.length ? x.items.map(a => ({ ...a, q: a.q * q, s: x.id })) : [{ ...x, q }];
-const KINDS = ['コンビニ', 'スーパー・市販品', 'お菓子', 'チャージ・完全栄養食', '冷凍食品', '市販の調味料・食材', 'イオン トップバリュ', 'ドンキ 情熱価格', '西友 みなさまのお墨付き', '成城石井', 'ファミレス', '外食チェーン'];
+const KINDS = ['コンビニ', 'スーパー・市販品', 'お菓子', 'チャージ・完全栄養食', '冷凍食品', '市販の調味料・食材', 'イオン トップバリュ', 'ドンキ 情熱価格', '西友 みなさまのお墨付き', '成城石井', 'ファミレス', '外食チェーン', 'カフェ'];
 // brands.json の1店分を検索用の形にする。公表されていない栄養素は miss に入れ、値は0。
 const ALIAS = [[/おむすび|^手巻 |^直巻 |^味付/, 'おにぎり'], [/おにぎり/, 'おむすび'], [/鮭|しゃけ/, '鮭 さけ しゃけ'], [/唐揚げ|から揚げ|からアゲ/, 'からあげ'], [/牛めし/, '牛丼'], [/ポテトチップス/, 'ぽてち'], [/じゃがビー/, 'jagabee'], [/ゆで卵|ゆでたまご/, 'ゆで卵 ゆでたまご']];
 function brandItems({ n: shop, k: cat, a, i }) {
@@ -1017,7 +1066,7 @@ document.addEventListener('submit', async e => {
       const first = !profile;
       if (await save(async () => { if (first) await saveWeight(today(), { w: p.start }); await store.patch('me', 'profile', p); }, first ? '目標を設定しました' : '変更を保存しました')) {
         for (const k in draft) if (k.startsWith('p-')) delete draft[k];
-        if (days.get(today())) await save(() => store.patch('days', today(), { tg: plan().kcal }));
+        if (days.get(today())) await save(() => store.patch('days', today(), goalOf(today())));
         if (first) location.hash = 'day'; scrollTo(0, 0); render();
       }
     }

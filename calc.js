@@ -42,6 +42,17 @@ function energy(p, weight, day) {
     bmi: weight / h2, minGoal: Math.ceil(floor18 * 10) / 10, ideal: 22 * h2 };
 }
 
+// チートデイの間隔を、直近の体重の動きと食べた量から決める。
+// ws: [[日数, kg], …]、eaten: 食べた量÷目標の平均（記録が少なければ null）、want: 予定している1週間の減り（kg）
+function cheatEvery(ws, eaten, want) {
+  const n = ws.length;
+  if (n < 4 || ws[n - 1][0] - ws[0][0] < 7) return { every: 14, why: 'data', rate: null };
+  const mx = ws.reduce((s, a) => s + a[0], 0) / n, my = ws.reduce((s, a) => s + a[1], 0) / n;
+  const rate = -7 * ws.reduce((s, a) => s + (a[0] - mx) * (a[1] - my), 0) / ws.reduce((s, a) => s + (a[0] - mx) ** 2, 0);
+  const [every, why] = rate > my * .01 ? [7, 'fast'] : rate >= want * .7 ? [14, 'good'] : eaten > 1.1 ? [21, 'over'] : rate < want * .3 && eaten != null ? [7, 'stall'] : [10, 'slow'];
+  return { every, why, rate };
+}
+
 // 日本人の食事摂取基準（2025年版）。[下限, 上限]、なければ null。
 function ranges(p, age, kcal) {
   const man = p.sex === 'm', b = age < 30 ? 0 : age < 50 ? 1 : age < 65 ? 2 : age < 75 ? 3 : 4;
@@ -81,7 +92,7 @@ function measures(u) {
   if (!/粉/.test(inn)) add(inn.match(/([\d.]+)\s*(g|ml)/));
   return list;
 }
-const norm = s => String(s).normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96));
+const norm = s => String(s).normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96)).replace(/くゎ|くぁ/g, 'くわ');
 const WORDS = [['鶏卵', ' 鶏卵 '], ['鶏', ' にわとり '], ['とり肉', ' にわとり '], ['豚', ' ぶた '], ['牛', ' うし '], ['胸', 'むね'], ['玉ねぎ', 'たまねぎ'], ['人参', 'にんじん'], ['大根', 'だいこん'], ['白菜', 'はくさい'],
   ['茄子', 'なす'], ['南瓜', 'かぼちゃ'], ['胡瓜', 'きゅうり'], ['ほうれん草', 'ほうれんそう'], ['小松菜', 'こまつな'], ['玉子', '鶏卵'], ['たまご', '鶏卵'], ['醤油', 'しょうゆ'], ['味噌', 'みそ'], ['砂糖', '白糖'],
   ['ご飯', 'めし'], ['ごはん', 'めし'], ['白米', '精白米'], ['鮭', 'さけ'], ['鯖', 'さば'], ['鮪', 'まぐろ'], ['鯵', 'あじ'], ['鰤', 'ぶり'], ['海老', 'えび'], ['烏賊', 'いか'], ['蛸', 'たこ'], ['牡蠣', 'かき'],
