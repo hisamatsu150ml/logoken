@@ -174,7 +174,8 @@ const get = u => fetch(u).then(r => { if (!r.ok) throw new Error(u); return r.js
 // 食品の全データは大きいので、検索やレシピを初めて開いたときに読む。
 let foodsJob = null;
 function needFoods() {
-  return foodsJob ||= Promise.all([get('foods.json'), get('ingredients.json')]).then(([f, ing]) => {
+  return foodsJob ||= Promise.all([get('foods.json'), get('ingredients.json'), get('goods.json').catch(e => { console.error(e); return []; })]).then(([f, ing, wide]) => {
+    const by = brands.byKey, more = wide.flatMap(brandItems); for (const x of more) by.set(x.k, x); brands = brands.concat(more); brands.byKey = by;
     const list = f.map(([c, n, g, ...v]) => ({ n, g, u: 'g', q: 1, v, k: 'f:' + c, s: norm(n) }));
     list.byCode = new Map(f.map(r => [r[0], r.slice(3)])); list.names = new Map(f.map(r => [r[0], r[1]])); foods = list;
     readRecipe = recipeReader(ing, k => { const x = findFoods(k)[0]; return x && codeOf(x); }, goodsBy, guessSnack);
@@ -535,7 +536,7 @@ function goalView() {
     <details ${profile ? '' : 'open'}><summary>目標カロリー</summary><p>基礎代謝（国立健康・栄養研究所の式）に活動量を掛けて、1日に使うエネルギーを出します。減量中は体脂肪1kgを約7,200kcalとして差し引き、基礎代謝は下回らないようにします（「推奨カロリーを下げるモード」を使うときは下回ることがあります）。体重を記録すると自動で計算し直します。</p></details>
     <details><summary>栄養素の判定と点数</summary><p>「日本人の食事摂取基準（2025年版）」の18歳以上の値を使います。エネルギーは目標の±10%を適正とします。点数はこのアプリ独自の計算で、妊娠・授乳中や治療中の方の基準には対応していません。</p></details>
     <details><summary>健診の判定</summary><p>厚生労働省「標準的な健診・保健指導プログラム」の判定値と比べます。クレアチニン・尿酸・白血球・血小板と、LDL・血糖の低い側、尿検査は日本人間ドック・予防医療学会の2026年度判定区分を使います。診断ではなく目安です。</p></details>
-    <details><summary>食品データ</summary><p>食品は文部科学省「日本食品標準成分表（八訂）増補2023年」を加工して使用しています。メニューの値は、一般的な材料と分量から計算したおおよその値です。</p><p>コンビニ・お菓子・外食の商品は、2026年12月までに店やメーカーの公表値と公開データ（tabedata-mcp、kalori）から集めました。商品の入れ替えや改定で変わるので、パッケージの表示と違うときは「数値で入力」を使ってください。</p></details>
+    <details><summary>食品データ</summary><p>食品は文部科学省「日本食品標準成分表（八訂）増補2023年」を加工して使用しています。メニューの値は、一般的な材料と分量から計算したおおよその値です。</p><p>コンビニ・お菓子・外食の商品は、2026年12月までに店やメーカーの公表値と公開データ（tabedata-mcp、kalori）から集めました。スーパーなどの市販品は、だれでも登録できる公開データベース <a href="https://jp.openfoodfacts.org/" target="_blank" rel="noopener">Open Food Facts</a>（ODbL 1.0）から、日本の商品だけを取り出したものです。商品の入れ替えや改定で変わるので、パッケージの表示と違うときは「数値で入力」を使ってください。</p></details>
   </section></div>`;
 }
 function readProfile() {
@@ -673,13 +674,15 @@ const myList = () => {
 const setRec = (n, xs) => ({ n, u: '1食', v: total(xs).map(a => +a.toFixed(3)), items: xs.map(x => ({ n: x.n, u: x.u, q: x.q, v: x.v, k: x.k || 'h:' + x.n })), t: Date.now() });
 // 中身のあるセットは1品ずつに分ける。記録したあとで量を直せるように。
 const spread = (x, q = 1) => x.items?.length ? x.items.map(a => ({ ...a, q: a.q * q, s: x.id })) : [{ ...x, q }];
-const KINDS = ['コンビニ', 'お菓子', 'チャージ・完全栄養食', '冷凍食品', '市販の調味料・食材', 'イオン トップバリュ', 'ドンキ 情熱価格', '西友 みなさまのお墨付き', '成城石井', 'ファミレス', '外食チェーン'];
+const KINDS = ['コンビニ', 'スーパー・市販品', 'お菓子', 'チャージ・完全栄養食', '冷凍食品', '市販の調味料・食材', 'イオン トップバリュ', 'ドンキ 情熱価格', '西友 みなさまのお墨付き', '成城石井', 'ファミレス', '外食チェーン'];
 // brands.json の1店分を検索用の形にする。公表されていない栄養素は miss に入れ、値は0。
 const ALIAS = [[/おむすび|^手巻 |^直巻 |^味付/, 'おにぎり'], [/おにぎり/, 'おむすび'], [/鮭|しゃけ/, '鮭 さけ しゃけ'], [/唐揚げ|から揚げ|からアゲ/, 'からあげ'], [/牛めし/, '牛丼'], [/ポテトチップス/, 'ぽてち'], [/じゃがビー/, 'jagabee'], [/ゆで卵|ゆでたまご/, 'ゆで卵 ゆでたまご']];
 function brandItems({ n: shop, k: cat, a, i }) {
-  return i.map(([name, u, ...r]) => {
+  return i.map(([name, size, ...r]) => {
+    // goods.json の量は数字。正はg、負はml、0と-1は100あたりの値。
+    const wide = typeof size === 'number', u = !wide ? size : size === 0 ? 'g' : size === -1 ? '100ml' : `1食(${Math.abs(size)}${size < 0 ? 'ml' : 'g'})`;
     const v = zero(), miss = []; [0, 1, 2, 3, 6].forEach((k, j) => { r[j] == null ? miss.push(k) : v[k] = r[j]; });
-    return { n: name.startsWith(shop) ? name : `${shop} ${name}`, name, shop, cat, u, q: u === 'g' ? .3 : 1, v, miss, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, (shop + name).replace(/[\s・＆&'’!！（）()]/g, ''), ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
+    return { n: name.startsWith(shop) ? name : `${shop} ${name}`, name, shop, cat, u, q: u === 'g' && !wide ? .3 : 1, v, miss, wide, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, (shop + name).replace(/[\s・＆&'’!！（）()]/g, ''), ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
   });
 }
 // 候補の1行。食事に追加する画面とレシピの両方で使う。
@@ -695,19 +698,19 @@ function drawHits() {
     const q = norm(sheet.q.trim()), chip = (act, k, t, on) => `<button type="button" data-do="${act}" data-id="${esc(k)}" aria-pressed="${on}">${esc(t)}</button>`;
     let shops = [];
     if (q) {
-      const ok = searcher(sheet.q), rank = x => x.s.startsWith(q) ? 0 : x.s.includes(q) ? 1 : 2;
+      const ok = searcher(sheet.q), rank = x => x.s.startsWith(q) ? norm(x.name || x.n) === q ? -1 : 0 : x.s.includes(q) ? 1 : 2;
       const own = [...myList().filter(x => ok(norm(x.n))), ...menus.filter(x => ok(x.s)).sort((a, b) => (a.cat === '調味料') - (b.cat === '調味料') || rank(a) - rank(b))];
-      const shop = brands.filter(x => ok(x.s)).sort((a, b) => rank(a) - rank(b)), raw = findFoods(sheet.q);
+      const shop = brands.filter(x => ok(x.s)).sort((a, b) => a.wide - b.wide || rank(a) - rank(b) || (a.wide ? a.name.length - b.name.length : 0)), raw = findFoods(sheet.q);
       const kinds = KINDS.filter(k => shop.some(x => x.cat === k));
       if (sheet.scope && sheet.scope !== '食品' && !kinds.includes(sheet.scope)) sheet.scope = '';
-      hits = sheet.scope === '食品' ? [...own, ...raw] : sheet.scope ? shop.filter(x => x.cat === sheet.scope) : [...own, ...shop, ...raw];
+      hits = sheet.scope === '食品' ? [...own, ...raw] : sheet.scope ? shop.filter(x => x.cat === sheet.scope) : [...own, ...shop.filter(x => !x.wide), ...raw.slice(0, 8), ...shop.filter(x => x.wide), ...raw.slice(8)];
       $('#a-cats').innerHTML = kinds.length ? [['', 'すべて'], ['食品', '食品・メニュー'], ...kinds.map(k => [k, k])].map(([k, t]) => chip('scope', k, t, sheet.scope === k)).join('') : '';
       note = '見つかりません。別の言い方で探すか、下のボタンから登録できます。';
     } else {
       $('#a-cats').innerHTML = [['', 'よく食べる'], ...[...KINDS, ...new Set(menus.map(m => m.cat))].map(c => [c, c])].map(([k, t]) => chip('cat', k, t, sheet.cat === k)).join('');
       if (KINDS.includes(sheet.cat)) {
         const all = brands.filter(x => x.cat === sheet.cat);
-        shops = [...new Set(all.map(x => x.shop))];
+        shops = [...new Set(all.map(x => x.shop))].slice(0, 60);
         hits = sheet.shop ? all.filter(x => x.shop === sheet.shop) : all;
       } else if (sheet.cat) hits = menus.filter(m => m.cat === sheet.cat);
       else { hits = history(); note = 'よく食べるものがここに並びます。上の欄で検索するか、分類から選んでください。'; }
@@ -729,7 +732,7 @@ function openAmount(x, id) {
   picked = { ...x, id, s: x.s || (x.items && x.id), day: date }; const ms = measures(x.u);
   picked.ms = ms; picked.m = ms.find(m => { const n = x.q * m.per; return Math.abs(n - Math.round(n * 2) / 2) < .01; }) || ms[0];
   const val = num2(x.q * picked.m.per);
-  small.innerHTML = `<form data-form="amount"><h2>${esc(x.n)}</h2><p class="sub" id="q-t"></p>${b ? `<p class="sub">${b.est ? '公開データをまとめた値です。' : '店やメーカーの公表値です。'}${b.miss.length ? `${b.miss.map(i => NUT[i][0]).join('・')}は不明なので0で計算します。` : ''}</p>` : ''}
+  small.innerHTML = `<form data-form="amount"><h2>${esc(x.n)}</h2><p class="sub" id="q-t"></p>${b ? `<p class="sub">${b.wide ? 'みんなで登録する公開データ（Open Food Facts）の値です。パッケージの表示と違うことがあります。' : b.est ? '公開データをまとめた値です。' : '店やメーカーの公表値です。'}${b.miss.length ? `${b.miss.map(i => NUT[i][0]).join('・')}は不明なので0で計算します。` : ''}</p>` : ''}
     <div class="qty"><button type="button" data-do="step" data-i="-1" aria-label="減らす">−</button><input id="q" inputmode="decimal" autocomplete="off" value="${val}"><button type="button" data-do="step" data-i="1" aria-label="増やす">＋</button></div>
     <div class="chips" id="q-us" role="group" aria-label="数え方"></div><div class="chips" id="q-ns"></div>
     ${id && !x.inSet ? `<label style="margin-top:8px">食事<select id="q-meal">${MEALS.map((m, i) => `<option value="${i}" ${i === x.m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>` : ''}
