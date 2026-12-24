@@ -58,7 +58,7 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
     return w == null ? null : q.n * w;
   }
   function match(name) {
-    const full = bare(name), cut = bare(name.replace(/\([^)]*\)/g, '')), key = /皮なし|皮無し|倍濃縮/.test(full) ? full.replace('皮無し', '皮なし') : cut || full;
+    const full = bare(name), cut = bare(name.replace(/\([^)]*\)/g, '')), key = /皮なし|皮無し|倍濃縮|ノンオイル|オイル不使用|ツナ.*水煮/i.test(full) || /のんおいる|おいる不使用|つな.*水煮/.test(full) ? full.replace('皮無し', '皮なし') : cut || full;
     if (!key) return null;
     const hit = names.get(key) || names.get(long.find(k => key.includes(k)));
     if (names.has(key)) return { ...hit, sure: true };
@@ -80,7 +80,15 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
   }
   // 商品の分量。グラムではなく、枚・個・袋など商品の数え方で返す。書いていなければ1回分。
   function pieces(u, text) {
-    const ms = measures(u), m = text.match(new RegExp(RANGE + '\\s*([^\\d\\s()]*)'));
+    const ms = measures(u), spoon = ms.find(x => x.pre), few0 = text.match(VAGUE), g = ms.find(x => x.u === 'g');
+    if (few0 && g) return { ...g, n: /つまみ/.test(few0[0]) ? 1 : /少/.test(few0[0]) ? .5 : spoon ? 1 : g.per, auto: true };
+    const sp = text.match(new RegExp('(大さじ|小さじ)\\s*' + RANGE));
+    if (sp) {
+      let n = num(sp[2]); if (sp[3]) n = (n + num(sp[3])) / 2;
+      if (/^と(半分|1\/2)/.test(text.slice(sp.index + sp[0].length))) n += .5;
+      return spoon ? { ...spoon, n: n * (sp[1] === spoon.u ? 1 : sp[1] === '大さじ' ? 3 : 1 / 3) } : { ...ms[0], n: null };
+    }
+    const m = text.match(new RegExp(RANGE + '\\s*([^\\d\\s()]*)'));
     if (!m) return { ...ms[0], n: ms[0].per, auto: true };
     let n = num(m[1]); if (m[2]) n = (n + num(m[2])) / 2;
     const w = m[3].toLowerCase(), few = /^(枚|個|粒|本|切れ|ピース|コ|こ|ケ)/;
@@ -123,7 +131,7 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
           if (q) for (let extra; (extra = quantity(name)) && !extra.vague;) name = name.slice(0, extra.at) + name.slice(extra.at + extra.text.length);
           name = name.replace(/[…:=]+|\.{2,}|・{2,}/g, ' ').replace(/(約|程度|くらい|ぐらい|\(\s*\)|分$)/g, '').replace(/\s+/g, ' ').trim();
           if (!name) continue;
-          const id = bare(name), prod = typeof fix[id] === 'string' ? fix[id] : fix[id] ? null : guess(name);
+          const id = bare(name), prod = typeof fix[id] === 'string' ? fix[id] : fix[id] || names.has(id) || /ツナ.*(?:ノンオイル|オイル不使用|水煮)/.test(name) ? null : guess(name);
           if (prod && goods(prod)) { product(name, id, prod, q?.text || '', !!fix[id]); continue; }
           const nth = count[id] = (count[id] || 0) + 1, key = id + '#' + nth;
           const m = typeof fix[id] === 'number' ? { ...(match(name) || {}), codes: [fix[id]], sure: true } : match(name);
