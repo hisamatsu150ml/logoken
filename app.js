@@ -536,7 +536,7 @@ function goalView() {
     <details ${profile ? '' : 'open'}><summary>目標カロリー</summary><p>基礎代謝（国立健康・栄養研究所の式）に活動量を掛けて、1日に使うエネルギーを出します。減量中は体脂肪1kgを約7,200kcalとして差し引き、基礎代謝は下回らないようにします（「推奨カロリーを下げるモード」を使うときは下回ることがあります）。体重を記録すると自動で計算し直します。</p></details>
     <details><summary>栄養素の判定と点数</summary><p>「日本人の食事摂取基準（2025年版）」の18歳以上の値を使います。エネルギーは目標の±10%を適正とします。点数はこのアプリ独自の計算で、妊娠・授乳中や治療中の方の基準には対応していません。</p></details>
     <details><summary>健診の判定</summary><p>厚生労働省「標準的な健診・保健指導プログラム」の判定値と比べます。クレアチニン・尿酸・白血球・血小板と、LDL・血糖の低い側、尿検査は日本人間ドック・予防医療学会の2026年度判定区分を使います。診断ではなく目安です。</p></details>
-    <details><summary>食品データ</summary><p>食品は文部科学省「日本食品標準成分表（八訂）増補2023年」を加工して使用しています。メニューの値は、一般的な材料と分量から計算したおおよその値です。</p><p>コンビニ・お菓子・外食の商品は、2026年12月までに店やメーカーの公表値と公開データ（tabedata-mcp、kalori）から集めました。スーパーなどの市販品は、だれでも登録できる公開データベース <a href="https://jp.openfoodfacts.org/" target="_blank" rel="noopener">Open Food Facts</a>（ODbL 1.0）から、日本の商品だけを取り出したものです。商品の入れ替えや改定で変わるので、パッケージの表示と違うときは「数値で入力」を使ってください。</p></details>
+    <details><summary>食品データ</summary><p>食品は文部科学省「日本食品標準成分表（八訂）増補2023年」を加工して使用しています。メニューの値は、一般的な材料と分量から計算したおおよその値です。</p><p>コンビニ・お菓子・外食の商品は、2026年12月までに店やメーカーの公表値と公開データ（tabedata-mcp、kalori）から集めました。スーパーなどの市販品は、だれでも登録できる公開データベース <a href="https://jp.openfoodfacts.org/" target="_blank" rel="noopener">Open Food Facts</a>（ODbL 1.0）から、日本の商品だけを取り出したものです。商品の入れ替えや改定で変わるので、パッケージの表示と違うときは「数値で入力」を使ってください。</p><p>バーコードの読み取りには <a href="https://github.com/undecaf/zbar-wasm" target="_blank" rel="noopener">zbar-wasm</a>（LGPL-2.1-or-later）を、変更せずに使っています。カメラの映像と写真は端末の中だけで調べ、保存も送信もしません。</p></details>
   </section></div>`;
 }
 function readProfile() {
@@ -644,17 +644,17 @@ function drawAdd() {
   $('#a-tabs').innerHTML = [['find', 'さがす'], ['mine', 'マイセット'], ['hand', '数値で入力']].filter(([k]) => k !== 'hand' || !sheet.forRecipe).map(([k, t]) => `<button type="button" data-do="tab" data-id="${k}" aria-pressed="${sheet.tab === k}">${t}</button>`).join('');
   const b = $('#a-body');
   if (sheet.tab === 'find') {
-    b.innerHTML = `<input id="a-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="例：親子丼、ファミチキ、サイゼ ドリア" aria-label="食品・メニューを検索" value="${esc(sheet.q)}"><div class="chips" id="a-cats"></div><div class="chips" id="a-shops" role="group" aria-label="店・メーカー"></div><ul class="items" id="a-list"></ul>`;
+    b.innerHTML = `<div class="find"><input id="a-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="例：親子丼、ファミチキ、サイゼ ドリア" aria-label="食品・メニューを検索" value="${esc(sheet.q)}"><button type="button" class="sec" data-do="scan">${BARS}バーコード</button></div><div class="chips" id="a-cats"></div><div class="chips" id="a-shops" role="group" aria-label="店・メーカー"></div><ul class="items" id="a-list"></ul>`;
     drawHits();
   } else if (sheet.tab === 'mine') { b.innerHTML = '<ul class="items" id="a-list"></ul>'; drawHits(); }
   else b.innerHTML = handForm();
 }
 function handForm(x) {
   const f = [[0, 'エネルギー（kcal）', 1], [1, 'たんぱく質（g）'], [2, '脂質（g）'], [3, '炭水化物（g）'], [6, '食塩相当量（g）'], [5, '食物繊維（g）'], [8, 'カルシウム（mg）'], [9, '鉄（mg）']];
-  return `<form class="grid" data-form="hand" data-id="${x?.id || ''}" style="margin-top:10px"><p class="sub full">パッケージの栄養成分表示から入力できます。空欄の栄養素は0として計算します。</p>
+  return `<form class="grid" data-form="hand" data-id="${x?.id || ''}" style="margin-top:10px"><p class="sub full">${!x && sheet.jan ? `バーコード ${janText(sheet.jan)} の商品として、マイセットに登録します。次からは読み取るだけで出ます。` : ''}パッケージの栄養成分表示から入力できます。空欄の栄養素は0として計算します。</p>
     <label class="full">名前<input id="h-n" autocomplete="off" maxlength="60" value="${esc(x?.n)}" required></label><label class="full">量の呼び方<input id="h-u" autocomplete="off" maxlength="20" value="${esc(x?.u || '1食')}" required></label>
     ${f.map(([i, t, r]) => `<label>${t}<input id="h-${i}" data-n="${i}" inputmode="decimal" autocomplete="off" value="${x ? +(x.v[i] || 0).toFixed(2) : ''}" ${r ? 'required' : ''}></label>`).join('')}
-    ${x || sheet.forSet ? '' : '<label class="full" style="display:flex;align-items:center;gap:10px;font-weight:500"><input id="h-keep" type="checkbox" checked style="width:24px;min-height:24px;margin:0">マイセットにも登録する</label>'}
+    ${x || sheet.forSet || sheet.jan ? '' : '<label class="full" style="display:flex;align-items:center;gap:10px;font-weight:500"><input id="h-keep" type="checkbox" checked style="width:24px;min-height:24px;margin:0">マイセットにも登録する</label>'}
     <button class="pri full">${x ? '変更を保存' : '追加'}</button></form>`;
 }
 function history(meal = sheet.meal) {
@@ -765,15 +765,52 @@ function askMeal(x, list) {
   small.showModal();
 }
 
+// ---------- バーコード ----------
+const BARS = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8V5h3M18 5h3v3M21 16v3h-3M6 19H3v-3M7.5 9v6M11 9v6M13.5 9v6M17 9v6"/></svg>';
+const janText = n => String(n).padStart(n < 1e8 ? 8 : 13, '0');
+function openScan() {
+  Scan.warm(); needFoods();
+  small.innerHTML = `<div class="row"><h2>バーコードを読み取る</h2><button type="button" class="close" data-do="close">閉じる</button></div>
+    <div class="cam"><video id="s-v" playsinline muted></video><i></i></div><p class="sub" id="s-t" role="status">カメラを準備しています</p>
+    <label class="sec file">写真から読み取る<input id="s-f" type="file" accept="image/*"></label>
+    <form data-form="jan" class="row"><input id="s-n" inputmode="numeric" autocomplete="off" maxlength="20" aria-label="バーコードの数字" placeholder="バーコードの下の数字"><button class="pri">さがす</button></form>`;
+  small.showModal();
+  const say = t => { if ($('#s-t')) $('#s-t').textContent = t; }, v = $('#s-v'), off = t => { v.parentNode.hidden = true; say(t); };
+  if (!navigator.mediaDevices?.getUserMedia) return off('この画面ではカメラを使えません。写真か数字で探せます。');
+  v.onplaying = () => say('商品のバーコードを枠の中に写してください。映像は端末の中だけで調べます。');
+  Scan.start(v, foundJan).catch(e => { console.error(e); Scan.stop(); off(e.name === 'NotAllowedError' ? 'カメラが許可されていません。ブラウザの設定でカメラを許可するか、写真か数字で探してください。' : 'カメラを使えませんでした。写真か数字で探せます。'); });
+}
+// 自分で登録した商品を先に探し、なければ公開データから探す。
+async function foundJan(n) {
+  Scan.stop();
+  let x = myList().find(a => mine.get(a.id).jan === n);
+  if (!x) {
+    if ($('#s-t')) $('#s-t').textContent = `${janText(n)} を調べています`;
+    let mark; try { [mark] = await Promise.all([Scan.mark(n), needFoods()]); if (!foods.length) throw new Error('foods'); } catch (e) { console.error(e); return toast('商品のデータを読み込めませんでした。通信を確認してください'); }
+    if (mark && !brands.byMark) brands.byMark = new Map(brands.map(b => [Scan.fnv(b.k.slice(2)), b]));
+    x = mark && brands.byMark.get(mark);
+  }
+  if (!small.open || !$('#s-t')) return;
+  small.close();
+  if (x) { sheet.jan = null; openAmount(x); if (!sheet.forRecipe) $('#small form .row').insertAdjacentHTML('beforebegin', `<button type="button" class="link" data-do="janhand" data-i="${n}" style="margin-top:8px">違う商品のときは、数値を入力して登録する</button>`); return; }
+  if (sheet.forRecipe) return toast('まだ登録がない商品です。名前で探してください');
+  handJan(n); toast('まだ登録がない商品です。1回入力すると、次から読み取れます');
+}
+const handJan = n => { sheet.jan = n; sheet.tab = 'hand'; drawAdd(); };
+small.addEventListener('close', () => { if (!small.open || !$('#s-v')) Scan.stop(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && small.open && $('#s-v')) small.close(); });
+
 // ---------- 操作 ----------
 const doing = {
   open: b => openAdd(+b.dataset.i),
   close: b => b.closest('dialog').close(),
+  scan: () => openScan(),
+  janhand: b => { small.close(); handJan(+b.dataset.i); },
   move: b => { const d = shift(date, +b.dataset.i); if (d <= today()) go(d); },
   today: () => go(today()),
   goday: b => { go(b.dataset.id); location.hash = 'day'; },
   meal: b => { sheet.meal = +b.dataset.i; drawAdd(); },
-  tab: b => { sheet.tab = b.dataset.id; sheet.max = 40; drawAdd(); },
+  tab: b => { sheet.tab = b.dataset.id; sheet.jan = null; sheet.max = 40; drawAdd(); },
   cat: b => { sheet.cat = b.dataset.id; sheet.shop = ''; sheet.scope = ''; sheet.q = ''; sheet.max = 40; $('#a-q').value = ''; const x = $('#a-cats').scrollLeft; drawHits(); $('#a-cats').scrollLeft = x; },
   shop: b => { sheet.shop = b.dataset.id; sheet.max = 40; drawHits(); },
   scope: b => { sheet.scope = b.dataset.id; sheet.max = 40; drawHits(); },
@@ -889,7 +926,13 @@ document.addEventListener('input', e => {
   else if (id === 'r-serves') { const n = numIn(e.target.value); recipe.serves = n > 0 ? n : null; drawRecipe(false); }
   else if (view.contains(e.target) && !['jump', 'dump'].includes(id)) { draft[id] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (id.startsWith('p-')) preview(); }
 });
-document.addEventListener('change', e => { if (e.target.dataset.g) setTimeout(() => { if (!document.activeElement?.dataset?.g) drawRecipe(); }, 300); if (e.target.id === 'jump' && e.target.value && e.target.value <= today()) go(e.target.value); });
+document.addEventListener('change', async e => {
+  if (e.target.id === 's-f' && e.target.files[0]) {
+    const f = e.target.files[0]; e.target.value = ''; $('#s-t').textContent = '写真を調べています';
+    try { const n = await Scan.photo(f); if (n) return foundJan(n); } catch (x) { console.error(x); }
+    if ($('#s-t')) $('#s-t').textContent = '写真からバーコードを読み取れませんでした。まっすぐ大きく写すか、数字を入れてください。';
+    return;
+  } if (e.target.dataset.g) setTimeout(() => { if (!document.activeElement?.dataset?.g) drawRecipe(); }, 300); if (e.target.id === 'jump' && e.target.value && e.target.value <= today()) go(e.target.value); });
 document.addEventListener('focusin', e => { if (e.target.matches('input[inputmode]')) e.target.select(); });
 view.addEventListener('focusout', () => setTimeout(() => { if (pending) render(); }, 300));
 [dlg, small].forEach(d => { let out = false; const off = e => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
@@ -900,7 +943,10 @@ document.addEventListener('submit', async e => {
   const f = e.target, kind = f.dataset.form, btn = $('.pri', f);
   btn.disabled = true;
   try {
-    if (kind === 'amount') {
+    if (kind === 'jan') {
+      const n = Scan.code($('#s-n').value); if (!n) return toast('バーコードの数字を確認してください（13桁か8桁）');
+      await foundJan(n);
+    } else if (kind === 'amount') {
       const q = qNow(); if (!q || q > 100) return toast('量を数字で入力してください');
       const { inSet, day, m: _, ms, ...x } = picked;
       if (sheet.forRecipe) { addToRecipe(x, q, _); small.close(); return; }
@@ -918,9 +964,14 @@ document.addEventListener('submit', async e => {
       const rec = { n: $('#h-n', f).value.trim(), u: $('#h-u', f).value.trim(), v, t: Date.now() };
       if (!rec.n) return toast('名前を入力してください');
       if (id) { if (await save(() => store.patch('foods', id, rec), '変更しました')) { small.close(); } return; }
-      if (sheet.forSet) { build.items.push({ ...rec, q: 1, k: 'h:' + rec.n }); f.reset(); drawAdd(); toast(`${rec.n}をセットに入れました`); return; }
-      const nid = uid(), keep = $('#h-keep').checked;
-      if (await addItems([{ ...rec, q: 1, k: keep ? 'c:' + nid : 'h:' + rec.n }], sheet.meal, date, `${rec.n}を追加しました`)) { if (keep) await save(() => store.patch('foods', nid, rec)); f.reset(); }
+      if (sheet.forSet) {
+        let k = 'h:' + rec.n;
+        if (sheet.jan) { const nid = uid(); if (!await save(() => store.patch('foods', nid, { ...rec, jan: sheet.jan }))) return; k = 'c:' + nid; sheet.jan = null; sheet.tab = 'find'; }
+        build.items.push({ ...rec, q: 1, k }); f.reset(); drawAdd(); toast(`${rec.n}をセットに入れました`); return;
+      }
+      const nid = uid(), keep = !!sheet.jan || $('#h-keep').checked;
+      if (sheet.jan) rec.jan = sheet.jan;
+      if (await addItems([{ ...rec, q: 1, k: keep ? 'c:' + nid : 'h:' + rec.n }], sheet.meal, date, `${rec.n}を追加しました`)) { if (keep) await save(() => store.patch('foods', nid, rec)); f.reset(); if (sheet.jan) { sheet.jan = null; sheet.tab = 'find'; drawAdd(); } }
     } else if (kind === 'recipe') {
       if (!foods.length) { needFoods(); return toast('食品データを読み込んでいます。少し待ってから押してください'); }
       if (!recipe.n.trim()) return toast('料理の名前を入力してください');
