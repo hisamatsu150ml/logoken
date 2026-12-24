@@ -143,6 +143,20 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
     const line = raw.normalize('NFKC').replace(/⁄/g, '/').trim().replace(HEAD, ''), q = quantity(line), tail = !q && line.match(/\s\d+$/);
     return { name: (q ? line.slice(0, q.at) : tail ? line.slice(0, tail.index) : line).trim(), qty: q ? line.slice(q.at).trim() : tail ? tail[0].trim() : '', known: names.has(bare(q ? line.slice(0, q.at) : line)) };
   };
+  // レシピのページを写した文章から、材料のところだけを取り出す。名前と分量が別の行なら1行にまとめる。
+  const only = s => { s = s.replace(/\([^)]*\)/g, ''); const q = quantity(s); return !!q && !s.replace(q.text, '').replace(/約|分|程度|くらい|ぐらい|お|の|\s/g, ''); };
+  read.clean = text => {
+    let ls = text.split(/\r?\n/).map(s => s.normalize('NFKC').replace(/⁄/g, '/').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const at = ls.findIndex(s => /^[【\[■●]?\s*材料/.test(s)); if (at > 0) ls = ls.slice(at);
+    const end = ls.findIndex(s => /^[【\[■●]?\s*(作り方|つくり方|手順)/.test(s)); if (end > 0) ls = ls.slice(0, end);
+    const out = [];
+    for (const s of ls) {
+      if (/^[【\[■●]?\s*材料\s*[】\]]?$/.test(s) || /^[•・*-]$/.test(s)) continue;
+      const last = out.at(-1);
+      if (last && only(s) && !quantity(last) && !/人分/.test(last)) out[out.length - 1] = `${last} ${s}`; else out.push(s);
+    }
+    return out.join('\n');
+  };
   read.bare = bare;
   read.chosen = chosen;
   read.pieces = pieces;

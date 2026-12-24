@@ -220,6 +220,7 @@ function recipeView() {
   <div class="wrap cols"><section class="sect"><h2>レシピ</h2><form class="grid" data-form="recipe" style="margin-top:12px">
       <label class="full">料理の名前<input id="r-n" autocomplete="off" maxlength="60" placeholder="例：うちの肉じゃが" value="${esc(recipe.n)}"></label>
       <button type="button" class="sec full" data-do="recipeadd" style="min-height:48px">食品をさがして入れる</button>
+      <div class="full" style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="sec" data-do="recipeweb" style="flex:1 1 140px;min-height:48px">クックパッドでさがす</button><button type="button" class="sec" data-do="recipepaste" style="flex:1 1 140px;min-height:48px">コピーした材料を貼る</button></div>
       <label class="full">材料と分量（1行に1つ。名前を入れると候補が出ます）<textarea id="r-text" rows="${Math.max(4, recipe.text.split('\n').length + 1)}" placeholder="豚こま 200g&#10;じゃがいも 3個&#10;玉ねぎ 1/2個&#10;しょうゆ 大さじ2&#10;砂糖 大さじ1&#10;サラダ油 小さじ1">${esc(recipe.text)}</textarea></label>
       <ul class="items foods full" id="r-pick" aria-label="食品の候補" hidden></ul>
       <label class="full">何人分<input id="r-serves" inputmode="decimal" autocomplete="off" value="${recipe.serves || ''}" placeholder="1"></label>
@@ -254,6 +255,15 @@ const xs = !name || (known && qty) || readRecipe.chosen(line.normalize('NFKC').t
   if (dlg.open || small.open) return;
   sheet = { forRecipe: true, inline: true, tab: 'find', q: name, meal: 0 }; hits = xs.map(x => { const p = qty && x.u !== 'g' && readRecipe.pieces(x.u, qty); return p && p.n ? { ...x, q: p.n / p.per } : x; });
   ul.innerHTML = hits.map((x, i) => hitRow(x, i, false, '材料')).join('');
+}
+// ほかのサイトで写した材料を入れる。前後の余分な文章は取り除く。
+function pasteRecipe(s, last) {
+  const t = $('#r-text'); if (!t) return;
+  if (last) t.setSelectionRange(t.value.length, t.value.length);
+  const text = readRecipe ? readRecipe.clean(s) : s, head = t.value.slice(0, t.selectionStart), tail = t.value.slice(t.selectionEnd);
+  recipe.text = head + (head && !head.endsWith('\n') ? '\n' : '') + text + (tail && !tail.startsWith('\n') ? '\n' : '') + tail;
+  t.value = recipe.text; t.rows = Math.max(4, recipe.text.split('\n').length + 1); $('#r-pick').hidden = true;
+  drawRecipe();
 }
 // 選んだ食品を、材料の欄に「名前 分量」の1行として入れる。入力中の行から選んだときは、その行と入れ替える。
 function addToRecipe(x, q, m = measures(x.u)[0]) {
@@ -817,6 +827,11 @@ const doing = {
     for (const g in recipe.grams) if (g.startsWith(swapping + '#')) delete recipe.grams[g];
     small.close(); drawRecipe();
   },
+  recipeweb: () => { const n = $('#r-n').value.trim(); window.open('https://cookpad.com/jp' + (n ? '/search/' + encodeURIComponent(n) : ''), '_blank', 'noopener'); },
+  recipepaste: async () => {
+    let s = ''; try { s = await navigator.clipboard.readText(); } catch { }
+    if (s.trim()) pasteRecipe(s, true); else { toast('材料の欄を長押しして、ペーストしてください'); $('#r-text')?.focus(); }
+  },
   recipeadd: () => openAdd(0, false, true),
   buildcancel: () => { build = null; delete draft['b-n']; render(); scrollTo(0, 0); },
   range: b => { range = +b.dataset.i; render(); },
@@ -855,6 +870,10 @@ function go(d) {
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (!b) return; if (view.contains(b)) document.activeElement?.blur?.(); doing[b.dataset.do](b); });
 let readTimer;
+document.addEventListener('paste', e => {
+  const s = e.target.id === 'r-text' ? e.clipboardData?.getData('text/plain') : '';
+  if (s && readRecipe && /\n/.test(s.trim())) { e.preventDefault(); pasteRecipe(s); }
+});
 document.addEventListener('input', e => {
   const id = e.target.id;
   if (id === 'a-q') { sheet.q = e.target.value; if (!sheet.q.trim()) sheet.scope = ''; sheet.max = 40; drawHits(); }
