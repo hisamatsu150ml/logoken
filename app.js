@@ -197,7 +197,7 @@ const packed = s => norm(s).replace(/[\s・＆&'!()]/g, '');
 function guessSnack(name) {
   const k = packed(name); if (k.length < 2) return null;
   if (foods.some(x => x.s.startsWith(k) || x.s.split(' ').includes(k))) return null;
-  return brands.find(x => /お菓子|完全栄養食|調味料/.test(x.cat) && packed(x.name).startsWith(k))?.k || null;
+  return brands.find(x => /お菓子|完全栄養食|調味料|冷凍食品/.test(x.cat) && packed(x.name).startsWith(k))?.k || null;
 }
 // レシピの材料の候補。食品・メニュー・店や市販の商品をまとめて探す。
 function candidates(q, max) {
@@ -673,7 +673,7 @@ const myList = () => {
 const setRec = (n, xs) => ({ n, u: '1食', v: total(xs).map(a => +a.toFixed(3)), items: xs.map(x => ({ n: x.n, u: x.u, q: x.q, v: x.v, k: x.k || 'h:' + x.n })), t: Date.now() });
 // 中身のあるセットは1品ずつに分ける。記録したあとで量を直せるように。
 const spread = (x, q = 1) => x.items?.length ? x.items.map(a => ({ ...a, q: a.q * q, s: x.id })) : [{ ...x, q }];
-const KINDS = ['コンビニ', 'お菓子', 'チャージ・完全栄養食', '市販の調味料・食材', 'イオン トップバリュ', 'ドンキ 情熱価格', '西友 みなさまのお墨付き', '成城石井', 'ファミレス', '外食チェーン'];
+const KINDS = ['コンビニ', 'お菓子', 'チャージ・完全栄養食', '冷凍食品', '市販の調味料・食材', 'イオン トップバリュ', 'ドンキ 情熱価格', '西友 みなさまのお墨付き', '成城石井', 'ファミレス', '外食チェーン'];
 // brands.json の1店分を検索用の形にする。公表されていない栄養素は miss に入れ、値は0。
 const ALIAS = [[/おむすび|^手巻 |^直巻 |^味付/, 'おにぎり'], [/おにぎり/, 'おむすび'], [/鮭|しゃけ/, '鮭 さけ しゃけ'], [/唐揚げ|から揚げ|からアゲ/, 'からあげ'], [/牛めし/, '牛丼'], [/ポテトチップス/, 'ぽてち'], [/じゃがビー/, 'jagabee'], [/ゆで卵|ゆでたまご/, 'ゆで卵 ゆでたまご']];
 function brandItems({ n: shop, k: cat, a, i }) {
