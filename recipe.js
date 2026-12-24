@@ -70,7 +70,7 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
 
   // 選んだ商品の名前で始まる行か。続きは分量か、何もないときだけ。
   function chosen(line, fix) {
-    for (const id of Object.keys(fix).filter(k => typeof fix[k] === 'string').sort((a, b) => b.length - a.length)) {
+    for (const id of Object.keys(fix).filter(k => fix[k]).sort((a, b) => b.length - a.length)) {
       if (!bare(line).startsWith(id)) continue;
       let i = line.length; while (i && bare(line.slice(0, i)) !== id) i--;
       const rest = line.slice(i).trim();
@@ -103,6 +103,11 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
       if (people && !/[g個本枚]\s*$/.test(line) && line.replace(people[0], '').replace(/[材料分量作りやすい()【】\[\]:・\s]/g, '') === '') { serves = +people[1]; continue; }
       if (/^[【\[]?(作り方|手順|つくり方)/.test(line)) break;
       const as = chosen(line, fix) || chosen(line.replace(HEAD, ''), fix);
+      if (as && typeof fix[as.id] === 'number') {
+        const q = quantity(as.rest), key = as.id + '#' + (count[as.id] = (count[as.id] || 0) + 1), typed = own[key] != null, g = typed ? own[key] : q ? grams(q, match(as.name)?.units) : null;
+        rows.push({ key, id: as.id, name: as.name, qty: as.rest, codes: [fix[as.id]], sure: true, vague: !!q?.vague, typed, g: g == null ? null : Math.round(g * 10) / 10 });
+        continue;
+      }
       if (as && goods(fix[as.id])) { product(as.name, as.id, fix[as.id], as.rest, true); continue; }
       line = line.replace(HEAD, '');
       const each = /各/.test(line);
@@ -140,5 +145,6 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
   };
   read.bare = bare;
   read.chosen = chosen;
+  read.pieces = pieces;
   return read;
 }

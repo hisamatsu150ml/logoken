@@ -179,7 +179,7 @@ function needFoods() {
     list.byCode = new Map(f.map(r => [r[0], r.slice(3)])); list.names = new Map(f.map(r => [r[0], r[1]])); foods = list;
     readRecipe = recipeReader(ing, k => { const x = findFoods(k)[0]; return x && codeOf(x); }, goodsBy, guessSnack);
     if (dlg.open && sheet.tab === 'find' && $('#a-list')) drawHits();
-    drawRecipe();
+    drawRecipe(); if (document.activeElement?.id === 'r-text') drawPick();
   }).catch(e => { console.error(e); foodsJob = null; toast('食品データを読み込めませんでした。通信を確認して、開き直してください'); });
 }
 function findFoods(q) {
@@ -189,7 +189,9 @@ function findFoods(q) {
   const xs = foods.filter(x => ok(x.s)), meat = /肉/.test(q) ? xs.filter(x => x.g === 11) : [];
   return (meat.length ? meat : xs).sort((a, b) => rank(a) - rank(b) || rare(a) - rare(b) || a.n.length - b.n.length);
 }
-const goodsBy = k => brands.byKey?.get(k) || menus.byKey?.get(k);
+const goodsBy = k => { if (k.startsWith('c:')) { const x = mine.get(k.slice(2)); return x && { n: x.n, u: x.u, v: x.v, k, q: 1 }; } return brands.byKey?.get(k) || menus.byKey?.get(k); };
+// レシピに入れられるもの。編集中のレシピ自身と、数値だけで入れた記録は除く。
+const usable = x => x.k && (x.k.startsWith('f:') || (x.k !== 'c:' + recipe?.id && goodsBy(x.k)));
 const packed = s => norm(s).replace(/[\s・＆&'!()]/g, '');
 // レシピに書いた名前が市販のお菓子ならそのキー。食品成分表にある名前は食品のほうを使う。
 function guessSnack(name) {
@@ -201,7 +203,7 @@ function guessSnack(name) {
 function candidates(q, max) {
   const k = norm(q.trim()), ok = searcher(q); if (!k) return [];
   const rank = x => { const s = norm(x.name || x.n); return s.startsWith(k) ? 0 : s.includes(k) ? 1 : 2; };
-  const some = [findFoods(q), menus.filter(x => ok(x.s)), brands.filter(x => ok(x.s))].flatMap((xs, src) => xs.map((x, i) => ({ x, r: rank(x), src, i })));
+  const some = [findFoods(q), myList().filter(x => ok(norm(x.n)) && usable(x)), menus.filter(x => ok(x.s)), brands.filter(x => ok(x.s))].flatMap((xs, src) => xs.map((x, i) => ({ x, r: rank(x), src, i })));
   return some.sort((a, b) => a.r - b.r || a.src - b.src || a.i - b.i).slice(0, max).map(a => a.x);
 }
 const candidateRow = (x, act) => `<li><button type="button" class="it" data-do="${act}" data-i="${esc(x.k)}"><b>${esc(x.name || x.n)}</b><span class="num">${f0(x.v[0])}<small> kcal</small></span><small>${x.shop ? esc(x.shop) + '　' : ''}${x.u === 'g' ? '100gあたり' : esc(x.u)}</small></button></li>`;
@@ -217,8 +219,9 @@ function recipeView() {
   return `<section class="band" id="r-sum"></section>
   <div class="wrap cols"><section class="sect"><h2>レシピ</h2><form class="grid" data-form="recipe" style="margin-top:12px">
       <label class="full">料理の名前<input id="r-n" autocomplete="off" maxlength="60" placeholder="例：うちの肉じゃが" value="${esc(recipe.n)}"></label>
+      <button type="button" class="sec full" data-do="recipeadd" style="min-height:48px">食品をさがして入れる</button>
       <label class="full">材料と分量（1行に1つ。名前を入れると候補が出ます）<textarea id="r-text" rows="${Math.max(4, recipe.text.split('\n').length + 1)}" placeholder="豚こま 200g&#10;じゃがいも 3個&#10;玉ねぎ 1/2個&#10;しょうゆ 大さじ2&#10;砂糖 大さじ1&#10;サラダ油 小さじ1">${esc(recipe.text)}</textarea></label>
-      <ul class="items full" id="r-pick" aria-label="食品の候補" hidden></ul>
+      <ul class="items foods full" id="r-pick" aria-label="食品の候補" hidden></ul>
       <label class="full">何人分<input id="r-serves" inputmode="decimal" autocomplete="off" value="${recipe.serves || ''}" placeholder="1"></label>
       <button type="button" class="sec" data-do="recipecancel" style="min-height:48px">やめる</button><button class="pri">${recipe.id ? '変更を保存' : build ? 'セットに入れる' : 'この料理を登録'}</button></form></section>
     <section class="sect"><h2>計算の内訳</h2><p class="sub">量は直せます。食品が違うときは「変更」から選び直せます。</p><div id="r-rows"></div></section></div>`;
@@ -246,9 +249,25 @@ function drawPick() {
   const t = $('#r-text'), ul = $('#r-pick'); if (!t || !ul || !foods.length) return;
   t.rows = Math.max(4, t.value.split('\n').length + 1);
   const at = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1, end = (t.value + '\n').indexOf('\n', at), line = t.value.slice(at, end), { name, qty, known } = readRecipe.split(line);
-  const xs = !name || (known && qty) || readRecipe.chosen(line.normalize('NFKC').trim(), recipe.fix) ? [] : candidates(name, 6);
+const xs = !name || (known && qty) || readRecipe.chosen(line.normalize('NFKC').trim(), recipe.fix) ? [] : candidates(name, 8);
   typing = { at, end, name, qty }; ul.hidden = !xs.length;
-  ul.innerHTML = xs.map(x => candidateRow(x, 'rpick')).join('');
+  if (dlg.open || small.open) return;
+  sheet = { forRecipe: true, inline: true, tab: 'find', q: name, meal: 0 }; hits = xs.map(x => { const p = qty && x.u !== 'g' && readRecipe.pieces(x.u, qty); return p && p.n ? { ...x, q: p.n / p.per } : x; });
+  ul.innerHTML = hits.map((x, i) => hitRow(x, i, false, '材料')).join('');
+}
+// 選んだ食品を、材料の欄に「名前 分量」の1行として入れる。入力中の行から選んだときは、その行と入れ替える。
+function addToRecipe(x, q, m = measures(x.u)[0]) {
+  let name = x.name || x.n, id = readRecipe.bare(name);
+  const food = x.k.startsWith('f:'), val = food ? +x.k.slice(2) : x.k;
+  if (recipe.fix[id] && recipe.fix[id] !== val) id = readRecipe.bare(name = x.n);
+  recipe.fix[id] = val;
+  const n = num2(q * m.per), line = `${name} ${m.pre ? m.u + n : n + m.u}`, text = recipe.text, at = sheet.inline ? typing.at : text.length, end = sheet.inline ? typing.end : text.length;
+  const nth = text.slice(0, at).split('\n').filter(l => readRecipe.chosen(l.normalize('NFKC').trim(), { [id]: val })).length + 1; delete recipe.grams[`${id}#${nth}`];
+  const head = text.slice(0, at), tail = text.slice(end);
+  recipe.text = head + (head && !head.endsWith('\n') ? '\n' : '') + line + (tail || '\n');
+  toast(`${x.name || x.n}（${amount({ ...x, q })}）を材料に入れました`);
+  const t = $('#r-text'); if (t) { t.value = recipe.text; t.rows = Math.max(4, recipe.text.split('\n').length + 1); $('#r-pick').hidden = true; }
+  drawRecipe();
 }
 
 function setsView() {
@@ -602,16 +621,16 @@ function readCheck() {
 // ---------- 食事の追加 ----------
 const dlg = $('#add'), small = $('#small');
 let hits = [], picked = null;
-function openAdd(meal, forSet) {
-  sheet = { forSet, tab: 'find', meal, cat: '', q: '', max: 40, scope: '', shop: '' };
-  dlg.innerHTML = `<div class="dh"><div class="row"><h2>${forSet ? 'セットに入れるものを選ぶ' : '食べたものを追加'}</h2><button type="button" class="close" data-do="close">閉じる</button></div>
+function openAdd(meal, forSet, forRecipe) {
+  sheet = { forSet, forRecipe, tab: 'find', meal, cat: '', q: '', max: 40, scope: '', shop: '' };
+  dlg.innerHTML = `<div class="dh"><div class="row"><h2>${forRecipe ? '材料に入れるものを選ぶ' : forSet ? 'セットに入れるものを選ぶ' : '食べたものを追加'}</h2><button type="button" class="close" data-do="close">閉じる</button></div>
     <div class="chips" role="group" aria-label="どの食事か" id="a-meals"></div></div>
     <div class="db"><div class="chips" role="group" aria-label="入力方法" id="a-tabs"></div><div id="a-body"></div></div>`;
   drawAdd(); dlg.showModal(); needFoods();
 }
 function drawAdd() {
-  $('#a-meals').innerHTML = sheet.forSet ? `<span class="sub">いま${build.items.length}品・${f0(total(build.items)[0])}kcal</span>` : MEALS.map((m, i) => `<button type="button" data-do="meal" data-i="${i}" aria-pressed="${sheet.meal === i}">${m}</button>`).join('');
-  $('#a-tabs').innerHTML = [['find', 'さがす'], ['mine', 'マイセット'], ['hand', '数値で入力']].map(([k, t]) => `<button type="button" data-do="tab" data-id="${k}" aria-pressed="${sheet.tab === k}">${t}</button>`).join('');
+  $('#a-meals').innerHTML = sheet.forRecipe ? '' : sheet.forSet ? `<span class="sub">いま${build.items.length}品・${f0(total(build.items)[0])}kcal</span>` : MEALS.map((m, i) => `<button type="button" data-do="meal" data-i="${i}" aria-pressed="${sheet.meal === i}">${m}</button>`).join('');
+  $('#a-tabs').innerHTML = [['find', 'さがす'], ['mine', 'マイセット'], ['hand', '数値で入力']].filter(([k]) => k !== 'hand' || !sheet.forRecipe).map(([k, t]) => `<button type="button" data-do="tab" data-id="${k}" aria-pressed="${sheet.tab === k}">${t}</button>`).join('');
   const b = $('#a-body');
   if (sheet.tab === 'find') {
     b.innerHTML = `<input id="a-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="例：親子丼、ファミチキ、サイゼ ドリア" aria-label="食品・メニューを検索" value="${esc(sheet.q)}"><div class="chips" id="a-cats"></div><div class="chips" id="a-shops" role="group" aria-label="店・メーカー"></div><ul class="items" id="a-list"></ul>`;
@@ -653,6 +672,11 @@ function brandItems({ n: shop, k: cat, a, i }) {
     return { n: `${shop} ${name}`, name, shop, cat, u, q: u === 'g' ? .3 : 1, v, miss, est: !!r[5], k: `b:${shop}:${name}`, s: norm([name, shop, a, cat, (shop + name).replace(/[\s・＆&'’!！（）()]/g, ''), ...ALIAS.filter(x => x[0].test(name)).map(x => x[1])].join(' ')) };
   });
 }
+// 候補の1行。食事に追加する画面とレシピの両方で使う。
+function hitRow(x, i, grid, to) {
+  const f = foodIcon(x), sub = x.items ? esc(x.items.map(a => a.n).join('、')) : (x.shop ? esc(x.shop) + '　' : '') + (x.u === 'g' && !grid ? '100gあたり' : amount(x)) + (x.miss?.includes(1) ? '　カロリーのみ' : '');
+  return `<li${grid ? ` style="--t:${f[1]}"` : ''}><button type="button" class="it" data-do="pick" data-i="${i}">${iconSvg(f)}<b>${esc(x.name || x.n)}</b><span class="ln"><small>${sub}</small><span class="num">${f0(x.v[0] * (x.u === 'g' && !grid ? 1 : x.q))}<small> kcal</small></span></span></button><button type="button" class="plus" data-do="quick" data-i="${i}" aria-label="${esc(x.name || x.n)}を${to}に追加"></button></li>`;
+}
 function drawHits() {
   const list = $('#a-list'); if (!list) return;
   let note = '';
@@ -683,14 +707,12 @@ function drawHits() {
     bar.innerHTML = shops.length ? [['', 'すべて'], ...shops.map(k => [k, k])].map(([k, t]) => chip('shop', k, t, sheet.shop === k)).join('') : '';
     bar.scrollLeft = left;
   }
-  const grid = sheet.tab === 'find' && !sheet.q.trim() && !sheet.cat, to = sheet.forSet ? 'セット' : MEALS[sheet.meal];
+  if (sheet.forRecipe) hits = hits.filter(usable);
+  const grid = sheet.tab === 'find' && !sheet.q.trim() && !sheet.cat, to = sheet.forRecipe ? '材料' : sheet.forSet ? 'セット' : MEALS[sheet.meal];
   list.className = 'items foods' + (grid ? ' tiles' : '');
-  list.innerHTML = hits.slice(0, sheet.max).map((x, i) => {
-    const f = foodIcon(x), sub = x.items ? esc(x.items.map(a => a.n).join('、')) : (x.shop ? esc(x.shop) + '　' : '') + (x.u === 'g' && !grid ? '100gあたり' : amount(x)) + (x.miss?.includes(1) ? '　カロリーのみ' : '');
-    return `<li${grid ? ` style="--t:${f[1]}"` : ''}><button type="button" class="it" data-do="pick" data-i="${i}">${iconSvg(f)}<b>${esc(x.name || x.n)}</b><span class="ln"><small>${sub}</small><span class="num">${f0(x.v[0] * (x.u === 'g' && !grid ? 1 : x.q))}<small> kcal</small></span></span></button><button type="button" class="plus" data-do="quick" data-i="${i}" aria-label="${esc(x.name || x.n)}を${to}に追加"></button></li>`;
-  }).join('')
+  list.innerHTML = hits.slice(0, sheet.max).map((x, i) => hitRow(x, i, grid, to)).join('')
     + (hits.length > sheet.max ? '<li><button type="button" class="link" data-do="more">さらに表示</button></li>' : '') || `<li class="empty">${note}</li>`;
-  if (sheet.tab === 'find' && sheet.q.trim()) list.insertAdjacentHTML('beforeend', '<li><button type="button" class="link" data-do="torecipe">自分の料理をレシピから計算する</button></li>');
+  if (sheet.tab === 'find' && sheet.q.trim() && !sheet.forRecipe) list.insertAdjacentHTML('beforeend', '<li><button type="button" class="link" data-do="torecipe">自分の料理をレシピから計算する</button></li>');
 }
 function openAmount(x, id) {
   const b = brands.byKey.get(x.k);
@@ -701,7 +723,7 @@ function openAmount(x, id) {
     <div class="qty"><button type="button" data-do="step" data-i="-1" aria-label="減らす">−</button><input id="q" inputmode="decimal" autocomplete="off" value="${val}"><button type="button" data-do="step" data-i="1" aria-label="増やす">＋</button></div>
     <div class="chips" id="q-us" role="group" aria-label="数え方"></div><div class="chips" id="q-ns"></div>
     ${id && !x.inSet ? `<label style="margin-top:8px">食事<select id="q-meal">${MEALS.map((m, i) => `<option value="${i}" ${i === x.m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>` : ''}
-    <div class="pv" id="pv"></div><div class="row"><button type="button" class="sec" data-do="close" style="flex:1">やめる</button><button class="pri" style="flex:2">${id != null ? '変更を保存' : sheet.forSet ? 'セットに入れる' : `${MEALS[sheet.meal]}に追加`}</button></div></form>`;
+    <div class="pv" id="pv"></div><div class="row"><button type="button" class="sec" data-do="close" style="flex:1">やめる</button><button class="pri" style="flex:2">${id != null ? '変更を保存' : sheet.forRecipe ? '材料に入れる' : sheet.forSet ? 'セットに入れる' : `${MEALS[sheet.meal]}に追加`}</button></div></form>`;
   drawUnit(); showAmount(); small.showModal();
 }
 const qNow = () => { const n = numIn($('#q').value); return n > 0 ? n / picked.m.per : null; };
@@ -746,6 +768,7 @@ const doing = {
   // ＋は、前回と同じ量（はじめてなら1つ分か100g）ですぐ追加する。
   quick: b => once(b, async () => {
     const x = hits[+b.dataset.i], q = x.q || 1;
+    if (sheet.forRecipe) return addToRecipe(x, q);
     if (sheet.forSet) { build.items.push(...spread(x, q).map(({ n, u, q, v, k }) => ({ n, u, q, v, k }))); drawAdd(); toast(`${x.n}をセットに入れました`); }
     else await addItems(spread(x, q), sheet.meal, date, `${x.name || x.n}（${amount({ ...x, q })}）を${MEALS[sheet.meal]}に追加しました`);
   }),
@@ -753,7 +776,7 @@ const doing = {
   unit: b => { const q = qNow() || 1; picked.m = picked.ms[+b.dataset.i]; $('#q').value = num2(q * picked.m.per); drawUnit(); showAmount(); },
   step: b => { const el = $('#q'), s = stepOf(picked.m); el.value = Math.max(s, +((numIn(el.value) || 0) + s * b.dataset.i).toFixed(2)); showAmount(); },
   q: b => { $('#q').value = b.dataset.i; showAmount(); },
-  edit: b => { sheet.forSet = false; const x = days.get(date).items[b.dataset.id]; openAmount(x, b.dataset.id); },
+  edit: b => { sheet.forSet = sheet.forRecipe = false; const x = days.get(date).items[b.dataset.id]; openAmount(x, b.dataset.id); },
   del: b => { const id = b.dataset.id, d = date, x = days.get(d).items[id]; save(() => patchDay(d, { items: { [id]: null } }), `${x.n}を削除しました`, () => save(() => patchDay(d, { items: { [id]: x } }))); },
   delx: b => { const id = b.dataset.id, d = date, x = days.get(d).ex[id]; save(() => patchDay(d, { ex: { [id]: null } }), `${x.n}を削除しました`, () => save(() => patchDay(d, { ex: { [id]: x } }))); },
   copy: b => {
@@ -778,7 +801,7 @@ const doing = {
   newset: () => { build = { id: null, n: '', items: [] }; delete draft['b-n']; render(); scrollTo(0, 0); },
   editset: b => { const x = mine.get(b.dataset.id); build = { id: b.dataset.id, n: x.n, items: x.items.map(a => ({ ...a })) }; delete draft['b-n']; render(); scrollTo(0, 0); },
   buildadd: () => openAdd(0, true),
-  buildedit: b => { sheet.forSet = true; openAmount({ ...build.items[+b.dataset.i], inSet: true }, +b.dataset.i); },
+  buildedit: b => { sheet.forSet = true; sheet.forRecipe = false; openAmount({ ...build.items[+b.dataset.i], inSet: true }, +b.dataset.i); },
   builddel: b => { build.items.splice(+b.dataset.i, 1); render(); },
   newrecipe: () => { if (build) build.n = draft['b-n'] ?? build.n; recipe = newRecipe(); render(); scrollTo(0, 0); },
   torecipe: () => { if (build) build.n = draft['b-n'] ?? build.n; recipe = newRecipe(sheet.q.trim()); dlg.close(); if (location.hash === '#sets') render(); else location.hash = 'sets'; scrollTo(0, 0); },
@@ -794,17 +817,7 @@ const doing = {
     for (const g in recipe.grams) if (g.startsWith(swapping + '#')) delete recipe.grams[g];
     small.close(); drawRecipe();
   },
-  // 候補を選ぶと、その行が「名前 分量」になる。分量を書いていなければ1回分を入れる。
-  rpick: b => {
-    const k = b.dataset.i, t = $('#r-text'), food = k.startsWith('f:'), x = food ? null : goodsBy(k), { at, end, qty } = typing;
-    let name = food ? typing.name : x.name || x.n, id = readRecipe.bare(name);
-    if (!food && recipe.fix[id] && recipe.fix[id] !== k) id = readRecipe.bare(name = x.n);
-    recipe.fix[id] = food ? +k.slice(2) : k;
-    const m = food ? null : measures(x.u)[0], line = `${name} ${qty || (food ? '100g' : m.pre ? m.u + m.per : num2(m.per) + m.u)}`, last = end >= t.value.length;
-    t.value = recipe.text = t.value.slice(0, at) + line + (last ? '\n' : t.value.slice(end));
-    t.focus(); t.selectionStart = t.selectionEnd = at + line.length + (last ? 1 : 0);
-    drawPick(); drawRecipe();
-  },
+  recipeadd: () => openAdd(0, false, true),
   buildcancel: () => { build = null; delete draft['b-n']; render(); scrollTo(0, 0); },
   range: b => { range = +b.dataset.i; render(); },
   gsync: b => once(b, async () => { try { store.info().state === 'login' ? await store.login() : await store.sync(true); toast('同期しました'); } catch (e) { loginError(e); } showSync(); }),
@@ -868,6 +881,7 @@ document.addEventListener('submit', async e => {
     if (kind === 'amount') {
       const q = qNow(); if (!q || q > 100) return toast('量を数字で入力してください');
       const { inSet, day, m: _, ms, ...x } = picked;
+      if (sheet.forRecipe) { addToRecipe(x, q, _); small.close(); return; }
       if (sheet.forSet) {
         if (inSet) { build.items[x.id].q = q; small.close(); render(); return; }
         build.items.push(...spread(x, q).map(({ n, u, q, v, k }) => ({ n, u, q, v, k })));
