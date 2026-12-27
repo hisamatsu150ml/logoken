@@ -5,7 +5,7 @@ function recipeReader(dict, find, goods = () => null, guess = () => null) {
   const bare = s => norm(s).replace(/[()（）\[\]「」\s]/g, '');
   const names = new Map();
   for (const [ns, codes, units] of dict) for (const n of ns) names.set(bare(n), { codes, units, head: ns[0] });
-  const long = [...names.keys()].filter(k => k.length > 1).sort((a, b) => b.length - a.length);
+  const long = [...names.keys()].filter(k => k.length > 1 && !names.get(k).codes.includes(90001)) /* ホエイは「ホエイプロテイン」に当てないよう、名前が同じときだけ */.sort((a, b) => b.length - a.length);
 
   const NUM = '(?:\\d+(?:\\.\\d+)?と\\d+/\\d+|\\d+ \\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?|\\.\\d+|半)';
   const RANGE = `(${NUM})(?:\\s*[~〜-]\\s*(${NUM}))?`;
