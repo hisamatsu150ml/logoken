@@ -639,15 +639,26 @@ function healthView() {
     const use = ts.filter(t => xs.some(x => testValue(t, x.x || {}) != null));
     return use.length ? `<tr class="g"><th scope="rowgroup" colspan="${xs.length + 1}">${g}</th></tr>` + use.map(t => `<tr><th scope="row">${t[1]}<small>${[t[2] in PICKS ? '' : t[2], testRange(t, sex) && '基準 ' + testRange(t, sex)].filter(Boolean).join('　')}</small></th>${xs.map(x => {
       const v = testValue(t, x.x || {}), l = of(x, t);
-      return v == null ? '<td class="sub">—</td>' : `<td><b class="num">${showTest(t, v)}</b>${l ? `<small class="lv-${l}">${LEVEL[l]}</small>` : ''}</td>`;
+      return v == null ? '<td class="sub">—</td>' : `<td><b class="num">${showTest(t, v)}</b>${l === 'ok' ? `<small class="lv-ok">${LEVEL.ok}</small>` : l ? `<button type="button" class="lv lv-${l}" data-do="tip" data-k="${t[0]}" data-id="${x.d}" aria-label="${t[1]}、${x.d.slice(0, 4)}年、${LEVEL[l]}。気をつけることを見る">${LEVEL[l]}</button>` : ''}</td>`;
     }).join('')}</tr>`).join('') : '';
   }).join('');
   return `<section class="band">${bodyTabs('health')}<h1>${last.d.slice(0, 4)}年の健診${bad.length ? '' : ALLTESTS.some(t => of(last, t)) ? 'は' : ''}${bad.length ? `、気をつけたい項目が${bad.length}個` : ALLTESTS.some(t => of(last, t)) ? 'すべて基準内でした' : 'を登録済み'}</h1>
     <p class="facts" style="margin:6px 0 14px"><span>受けた日 ${dateY(last.d)}</span>${last.grade ? `<span>総合判定 ${esc(last.grade)}</span>` : ''}</p>${add}</section>
-  <div class="wrap">${bad.length ? `<section class="sect"><h2>気をつけたい項目</h2><ul class="items">${bad.map(([t, l]) => `<li><span class="it"><b>${t[1]}</b><span class="num">${showTest(t, testValue(t, last.x))}<small> ${t[2] in PICKS ? '' : t[2]}</small></span><small>${testRange(t, sex) ? `基準は${testRange(t, sex)}` : '結果の紙の説明を確認してください'}　<span class="lv-${l}">${LEVEL[l]}</span></small></span></li>`).join('')}</ul></section>` : ''}
+  <div class="wrap">${bad.length ? `<section class="sect"><h2>気をつけたい項目</h2><p class="sub">押すと、食べものや生活で気をつけることが見られます。</p><ul class="items bars tips">${bad.map(([t, l]) => `<li><button type="button" class="it" data-do="tip" data-k="${t[0]}" data-id="${last.d}"><b>${t[1]}</b><span class="num">${showTest(t, testValue(t, last.x))}<small> ${t[2] in PICKS ? '' : t[2]}</small></span><small>${testRange(t, sex) ? `基準は${testRange(t, sex)}` : '結果の紙の説明を確認してください'}　<span class="lv-${l}">${LEVEL[l]}</span></small></button></li>`).join('')}</ul></section>` : ''}
   <section class="sect"><h2>年ごとの比較</h2><div class="tbl" tabindex="0" role="region" aria-label="年ごとの比較"><table><thead><tr><th scope="col">項目</th>${xs.map(x => `<th scope="col"><span class="num">${x.d.slice(0, 4)}</span><small>${+x.d.slice(5, 7)}/${+x.d.slice(8)}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
     <p class="sub" style="margin-top:12px">「注意」「受診の目安」は公的な基準との比較で、診断ではありません。結果の紙に書かれた判定と医師の説明を優先してください。</p></section>
   <section class="sect"><h2>登録した結果</h2><ul class="items">${xs.map(x => `<li><div style="flex:1;padding:12px 0"><b>${dateY(x.d)}</b>${[x.place, x.note].filter(Boolean).map(s => `<small style="display:block;white-space:pre-wrap;overflow-wrap:anywhere">${esc(s)}</small>`).join('')}</div><button type="button" class="link" data-do="editcheck" data-id="${x.d}" aria-label="${dateY(x.d)}の結果を編集">編集</button><button type="button" class="link" data-do="delcheck" data-id="${x.d}" aria-label="${dateY(x.d)}の結果を削除">削除</button></li>`).join('')}</ul></section></div>`;
+}
+// 「注意」「受診の目安」を押したときの説明
+function openTip(k, d) {
+  const x = checks.get(d)?.x || {}, t = ALLTESTS.find(a => a[0] === k), v = testValue(t, x), sex = profile.sex, l = testLevel(t, v, sex), a = testTip(t, v, sex);
+  if (!a) return;
+  const range = testRange(t, sex), gap = testGap(t, v, sex, x), list = (h, xs) => xs.length ? `<h3>${h}</h3><ul>${xs.map(s => `<li>${s}</li>`).join('')}</ul>` : '';
+  small.innerHTML = `<div class="row" style="flex-wrap:nowrap"><h2>${t[1]}</h2><button type="button" class="close" data-do="close">閉じる</button></div>
+    <div class="tipbox"><p class="tipv"><span class="num">${showTest(t, v)}<small> ${t[2] in PICKS ? '' : t[2]}</small></span><b class="lv-${l}">${LEVEL[l]}</b></p><p class="sub">${dateY(d)}の結果${range ? `　基準は${range}` : ''}</p>${gap ? `<p>${gap}</p>` : ''}
+    ${a.why ? `<p class="why">${a.why}</p>` : ''}${list('食べもの', a.food)}${list('生活', a.life)}<div class="doc"><h3>受診・再検査</h3><p>${a.doc}</p></div>
+    <p class="sub">厚生労働省の健診・保健指導の資料などをもとにした一般的な目安で、診断ではありません。治療中や妊娠中の人は、医師の指示を優先してください。</p></div>`;
+  small.showModal(); small.scrollTop = 0;
 }
 const dateY = d => `${+d.slice(0, 4)}年${+d.slice(5, 7)}月${+d.slice(8)}日`;
 
@@ -902,6 +913,7 @@ const doing = {
     small.innerHTML = `<form data-form="sport" class="grid"><h2 class="full">運動を追加</h2><label class="full">種類<select id="x-k">${SPORT_GROUPS.map(([g, xs]) => `<optgroup label="${g}">${xs.map(s => `<option value="${SPORTS.indexOf(s)}">${s[0]}</option>`).join('')}</optgroup>`).join('')}</select></label><label class="full">時間（分）<input id="x-min" inputmode="numeric" autocomplete="off" value="30" required></label><p id="x-pv" class="full num" style="font-size:26px"></p><button type="button" class="sec" data-do="close">やめる</button><button class="pri">追加</button></form>`;
     sportPv(); small.showModal();
   },
+  tip: b => openTip(b.dataset.k, b.dataset.id),
   myedit: b => { small.innerHTML = '<h2>登録した食品を編集</h2>' + handForm({ id: b.dataset.id, ...mine.get(b.dataset.id) }); small.showModal(); },
   mydel: b => { const id = b.dataset.id, x = mine.get(id); save(() => store.remove('foods', id), `${x.n}を削除しました`, () => save(() => store.patch('foods', id, x))); },
   addset: b => { const x = myList().find(a => a.id === b.dataset.id); askMeal(x, spread(x)); },
