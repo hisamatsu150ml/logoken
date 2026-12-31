@@ -190,7 +190,7 @@ function dayView() {
     }).join('')}</div></div></section>
   <div class="wrap cols"><div>
     <section class="sect"><h2>食べたもの</h2>${meals}</section>
-    <section class="sect"><div class="row"><h2>運動</h2><button type="button" class="link" data-do="sport">追加</button></div>
+    <section class="sect"><div class="row"><h2>運動</h2><button type="button" class="link" data-do="hk">ヘルスケアから取り込む</button><button type="button" class="link" data-do="sport">追加</button></div>
       <ul class="items bars cx">${x.ex.map(a => `<li><span class="it"><b>${esc(a.n)}</b><span class="num">${f0(a.k)}<small> kcal</small></span><small>${a.min}分</small></span><button type="button" class="x" data-do="delx" data-id="${a.id}" aria-label="${esc(a.n)}を削除">×</button></li>`).join('') || '<li class="empty">運動を記録すると、消費分だけ目標が増えます。</li>'}</ul></section>
     <section class="sect"><h2>体重</h2><form class="grid" data-form="weight" style="margin-top:10px">${weightFields(w)}</form></section>
   </div>
@@ -625,6 +625,51 @@ function preview() {
     <p class="facts" style="margin-top:8px"><span>体重を保つ量 ${f0(e.tdee)}kcal</span><span>基礎代謝 ${f0(e.bmr)}kcal</span><span>BMI ${fx(e.bmi, 1)}</span><span>標準体重 ${fx(e.ideal, 1)}kg</span></p>`;
 }
 
+// ---------- ヘルスケアの運動の取り込み ----------
+let hkList = null;
+const HK = 'ロゴケン運動'; // ショートカットの名前
+function openHk() {
+  hkList = null;
+  const phone = /iPhone|iPad/.test(navigator.userAgent);
+  small.innerHTML = `<div class="row" style="flex-wrap:nowrap"><h2>ヘルスケアの運動を取り込む</h2><button type="button" class="close" data-do="close">閉じる</button></div>
+    <div id="hk-in"><p class="sub">iPhoneで使えます。はじめての人は、下の「最初の設定」を先にしてください。</p>
+    <ol class="hkgo"><li>${phone ? `<a class="sec" href="shortcuts://run-shortcut?name=${encodeURIComponent(HK)}">ショートカットを動かす</a>` : `iPhoneで、ショートカット「${HK}」を動かす`}</li><li><button type="button" class="pri" data-do="hkpaste">コピーした運動を読み込む</button></li></ol>
+    <textarea id="hk-text" rows="2" aria-label="コピーした運動" placeholder="読み込めないときは、ここを長押ししてペースト"></textarea><p id="hk-err" class="err" role="alert"></p>
+    <details class="hkset"><summary>最初の設定（1回だけ）</summary><ol>
+      <li>無料アプリ<a class="link" href="https://apps.apple.com/jp/app/actions/id1586435171" target="_blank" rel="noopener">Actions</a>を入れる（iOS 26以上）。iPhone標準のショートカットだけでは、運動の記録を取り出せないためです。</li>
+      <li>「ショートカット」アプリで＋を押し、名前を「${HK}」にする。</li>
+      <li>「Find Workout」を検索して追加する。フィルタを追加して、Start Date（開始日）を過去7日以内にする。</li>
+      <li>「各項目を繰り返す」を追加する。</li>
+      <li>繰り返しの中に「テキスト」を入れ、変数「繰り返しの項目」を4つ、1つずつ改行して入れる。それぞれを押して、上から Start Date（開始）、End Date（終了）、Type（種類）、Active Calories（消費カロリー）に変える。</li>
+      <li>「繰り返しの終了」の下に「テキストを結合」を入れ、対象を「繰り返しの結果」、区切りを「改行」にする。</li>
+      <li>最後に「クリップボードにコピー」を入れる。</li>
+      <li>再生ボタンで1回動かし、ヘルスケアの読み取りを許可する。</li></ol><p class="sub">項目の名前は、アプリの版によって少し違うことがあります。</p></details></div><div id="hk-out"></div>`;
+  small.showModal(); small.scrollTop = 0;
+}
+function readHk(s) {
+  if (typeof Workout === 'undefined') return toast('アプリを開き直してから、もう一度お試しください');
+  const all = Workout.read(s), xs = all.filter(x => iso(new Date(x.start)) >= oldest);
+  if (!xs.length) { $('#hk-err').textContent = all.length ? '取り込めるのは、最近120日の運動だけです。' : s.trim() ? '運動を読み取れませんでした。先にショートカットを動かしてください。' : 'コピーした運動がありません。先にショートカットを動かしてください。'; return; }
+  hkList = xs.map((x, i) => {
+    const d = iso(new Date(x.start)), had = days.get(d)?.ex || {}, k = x.kcal ?? burn(x.mets, x.min, weightOn(d));
+    const done = had[x.id]?.k != null, note = done ? '取り込み済み' : x.id in had ? '前に削除した運動' : sportsOf(d).some(a => !a.h && (a.n === x.n || a.n.startsWith(x.n))) ? '同じ運動を手で入力済み' : xs.slice(0, i).some(y => y.end > x.start) ? 'ほかの運動と時間が重なっています' : '';
+    return { ...x, d, k, done, note, on: !note };
+  });
+  drawHk();
+}
+function drawHk() {
+  const n = hkList.filter(x => x.on).length, hm = t => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  $('#hk-in').hidden = true;
+  $('#hk-out').innerHTML = `<ul class="items bars cx hklist">${hkList.map((x, i) => `<li><label class="check"><input type="checkbox" data-hk="${i}" ${x.on ? 'checked' : ''} ${x.done ? 'disabled' : ''}><span class="hkt"><b>${esc(x.n)}</b><small>${jp(x.d)} ${hm(x.start)}　${x.min}分</small>${x.note ? `<small class="hkn">${x.note}</small>` : ''}</span><span class="num">${f0(x.k)}<small> kcal${x.kcal == null ? '（計算）' : ''}</small></span></label></li>`).join('')}</ul>
+    <button type="button" class="pri" style="width:100%;margin-top:14px" data-do="hkadd" ${n ? '' : 'disabled'}>${n ? `${n}件を記録に入れる` : '新しい運動はありません'}</button>`;
+}
+async function addHk() {
+  const xs = hkList.filter(x => x.on && !x.done), by = {}, gone = {};
+  for (const x of xs) { (by[x.d] ||= {})[x.id] = { n: x.n, min: x.min, k: x.k, t: x.start, h: 1 }; (gone[x.d] ||= {})[x.id] = null; }
+  const put = o => save(async () => { for (const d in o) await patchDay(d, { ex: o[d] }); });
+  if (xs.length && await put(by)) { small.close(); toast(`運動を${xs.length}件取り込みました`, () => put(gone)); }
+}
+
 // ---------- 健康診断 ----------
 const showTest = (t, v) => typeof v === 'number' ? fx(v, t[3]) : esc(v);
 
@@ -909,6 +954,12 @@ const doing = {
     small.innerHTML = `<form data-form="set" data-id="${m}" class="grid"><h2 class="full">${MEALS[m]}をセットで保存</h2><p class="sub full">次から「マイセット」で、まとめて1回で追加できます。</p><label class="full">名前<input id="s-n" autocomplete="off" maxlength="60" value="いつもの${MEALS[m]}" required></label><button type="button" class="sec" data-do="close">やめる</button><button class="pri">保存</button></form>`;
     small.showModal();
   },
+  hk: openHk,
+  hkpaste: async () => {
+    let s = $('#hk-text').value; if (!s.trim()) try { s = await navigator.clipboard.readText(); } catch { $('#hk-text').focus(); return toast('下の欄を長押しして、ペーストしてください'); }
+    readHk(s);
+  },
+  hkadd: b => once(b, addHk),
   sport: () => {
     small.innerHTML = `<form data-form="sport" class="grid"><h2 class="full">運動を追加</h2><label class="full">種類<select id="x-k">${SPORT_GROUPS.map(([g, xs]) => `<optgroup label="${g}">${xs.map(s => `<option value="${SPORTS.indexOf(s)}">${s[0]}</option>`).join('')}</optgroup>`).join('')}</select></label><label class="full">時間（分）<input id="x-min" inputmode="numeric" autocomplete="off" value="30" required></label><p id="x-pv" class="full num" style="font-size:26px"></p><button type="button" class="sec" data-do="close">やめる</button><button class="pri">追加</button></form>`;
     sportPv(); small.showModal();
@@ -984,6 +1035,7 @@ let readTimer;
 document.addEventListener('paste', e => {
   const s = e.target.id === 'r-text' ? e.clipboardData?.getData('text/plain') : '';
   if (s && readRecipe && /\n/.test(s.trim())) { e.preventDefault(); pasteRecipe(s); }
+  if (e.target.id === 'hk-text') setTimeout(() => readHk(e.target.value));
 });
 document.addEventListener('input', e => {
   const id = e.target.id;
@@ -998,6 +1050,7 @@ document.addEventListener('input', e => {
   else if (view.contains(e.target) && !['jump', 'dump'].includes(id)) { draft[id] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (id.startsWith('p-')) preview(); }
 });
 document.addEventListener('change', async e => {
+  if (e.target.dataset.hk) { hkList[+e.target.dataset.hk].on = e.target.checked; return drawHk(); }
   if (e.target.id === 's-f' && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = ''; $('#s-t').textContent = '写真を調べています';
     try { const n = await Scan.photo(f); if (n) return foundJan(n); } catch (x) { console.error(x); }
