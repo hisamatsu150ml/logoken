@@ -627,29 +627,23 @@ function preview() {
 
 // ---------- ヘルスケアの運動の取り込み ----------
 let hkList = null;
-const HK = 'ロゴケン運動'; // ショートカットの名前
+const HK = '<a class="link" href="https://apps.apple.com/jp/app/id6759176929" target="_blank" rel="noopener">Health Export - Workout to CSV</a>';
 function openHk() {
   hkList = null;
-  const phone = /iPhone|iPad/.test(navigator.userAgent);
   small.innerHTML = `<div class="row" style="flex-wrap:nowrap"><h2>ヘルスケアの運動を取り込む</h2><button type="button" class="close" data-do="close">閉じる</button></div>
-    <div id="hk-in"><p class="sub">iPhoneで使えます。はじめての人は、下の「最初の設定」を先にしてください。</p>
-    <ol class="hkgo"><li>${phone ? `<a class="sec" href="shortcuts://run-shortcut?name=${encodeURIComponent(HK)}">ショートカットを動かす</a>` : `iPhoneで、ショートカット「${HK}」を動かす`}</li><li><button type="button" class="pri" data-do="hkpaste">コピーした運動を読み込む</button></li></ol>
+    <div id="hk-in"><ol class="hkgo"><li>iPhoneで無料アプリ${HK}を開き、「Copy」を押す。</li><li>ここに戻って、ボタンを押す。<button type="button" class="pri" data-do="hkpaste">コピーした運動を読み込む</button></li></ol>
     <textarea id="hk-text" rows="2" aria-label="コピーした運動" placeholder="読み込めないときは、ここを長押ししてペースト"></textarea><p id="hk-err" class="err" role="alert"></p>
-    <details class="hkset"><summary>最初の設定（1回だけ）</summary><ol>
-      <li>無料アプリ<a class="link" href="https://apps.apple.com/jp/app/actions/id1586435171" target="_blank" rel="noopener">Actions</a>を入れる（iOS 26以上）。iPhone標準のショートカットだけでは、運動の記録を取り出せないためです。</li>
-      <li>「ショートカット」アプリで＋を押し、名前を「${HK}」にする。</li>
-      <li>「Find Workout」を検索して追加する。フィルタを追加して、Start Date（開始日）を過去7日以内にする。</li>
-      <li>「各項目を繰り返す」を追加する。</li>
-      <li>繰り返しの中に「テキスト」を入れ、変数「繰り返しの項目」を4つ、1つずつ改行して入れる。それぞれを押して、上から Start Date（開始）、End Date（終了）、Type（種類）、Active Calories（消費カロリー）に変える。</li>
-      <li>「繰り返しの終了」の下に「テキストを結合」を入れ、対象を「繰り返しの結果」、区切りを「改行」にする。</li>
-      <li>最後に「クリップボードにコピー」を入れる。</li>
-      <li>再生ボタンで1回動かし、ヘルスケアの読み取りを許可する。</li></ol><p class="sub">項目の名前は、アプリの版によって少し違うことがあります。</p></details></div><div id="hk-out"></div>`;
+    <details class="hkset"><summary>はじめて使うとき</summary><ol>
+      <li>App Storeで${HK}を入れる。画面は英語で、iOS 26以上が必要です。</li>
+      <li>アプリを開き、ヘルスケアの読み取りを許可する。</li>
+      <li>期間は7日以内を選ぶ。それより長い期間は有料です。</li>
+      <li>「Copy」を押す。「Copy for Doctor」は形が違うので使いません。</li></ol></details></div><div id="hk-out"></div>`;
   small.showModal(); small.scrollTop = 0;
 }
 function readHk(s) {
   if (typeof Workout === 'undefined') return toast('アプリを開き直してから、もう一度お試しください');
   const all = Workout.read(s), xs = all.filter(x => iso(new Date(x.start)) >= oldest);
-  if (!xs.length) { $('#hk-err').textContent = all.length ? '取り込めるのは、最近120日の運動だけです。' : s.trim() ? '運動を読み取れませんでした。先にショートカットを動かしてください。' : 'コピーした運動がありません。先にショートカットを動かしてください。'; return; }
+  if (!xs.length) { $('#hk-err').textContent = all.length ? '取り込めるのは、最近120日の運動だけです。' : s.trim() ? '運動を読み取れませんでした。アプリの「Copy」を押してから、もう一度お試しください。' : 'コピーした運動がありません。先にアプリの「Copy」を押してください。'; return; }
   hkList = xs.map((x, i) => {
     const d = iso(new Date(x.start)), had = days.get(d)?.ex || {}, k = x.kcal ?? burn(x.mets, x.min, weightOn(d));
     const done = had[x.id]?.k != null, note = done ? '取り込み済み' : x.id in had ? '前に削除した運動' : sportsOf(d).some(a => !a.h && (a.n === x.n || a.n.startsWith(x.n))) ? '同じ運動を手で入力済み' : xs.slice(0, i).some(y => y.end > x.start) ? 'ほかの運動と時間が重なっています' : '';
